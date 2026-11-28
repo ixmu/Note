@@ -5,8 +5,8 @@
 #   client容器(ext网) --[VPN 隧道]--> ocserv容器(ext+int网) --[int网]--> iperf3容器
 #
 # 用法:
-#   bash perf-test.sh baseline          安全优先基线 (cisco compat + DTLS-legacy)
-#   bash perf-test.sh modern            现代客户端优化 (TLS1.3 + DTLS-PSK + output-buffer)
+#   bash perf-test.sh baseline          旧兼容基线 (cisco compat, 用于对比)
+#   bash perf-test.sh modern            当前主配置 (跨境优化, 见 ocserv.conf)
 #   bash perf-test.sh tcp               TCP-only 模式 (模拟 UDP 被封锁的跨境链路)
 #   bash perf-test.sh compare           baseline vs modern 多维度对比
 #   bash perf-test.sh crossborder       跨境高 RTT + 丢包模拟下的对比
@@ -81,20 +81,23 @@ function make_config() {
       [ -n "$expr" ] && sed -i "$expr" "$ETC/ocserv.conf"
     done
   fi
+  # ocserv.conf 主配置已采用跨境优化。baseline 显式回退到旧兼容基线以便对比。
   case "$variant" in
-    modern)
-      # 现代 openconnect v9.21: 关闭 cisco compat 以启用 TLS1.3 / DTLS-PSK
-      sed -i 's/^cisco-client-compat = .*/cisco-client-compat = false/' "$ETC/ocserv.conf"
-      sed -i 's/^dtls-legacy = .*/dtls-legacy = false/' "$ETC/ocserv.conf"
-      sed -i 's/^dtls-psk = .*/dtls-psk = true/' "$ETC/ocserv.conf"
-      sed -i 's/^tls-priorities = .*/tls-priorities = "NORMAL:+VERS-TLS1.3:+VERS-TLS1.2:+AES-256-GCM:+ECDHE-RSA:%SERVER_PRECEDENCE:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1"/' "$ETC/ocserv.conf"
-      sed -i 's/^output-buffer = .*/output-buffer = 12/' "$ETC/ocserv.conf"
-      sed -i 's/^persistent-cookies = .*/persistent-cookies = true/' "$ETC/ocserv.conf"
-      sed -i 's/^switch-to-tcp-timeout = .*/switch-to-tcp-timeout = 10/' "$ETC/ocserv.conf"
-      sed -i 's/^mtu = .*/mtu = 1380/' "$ETC/ocserv.conf"
+    baseline)
+      sed -i 's/^cisco-client-compat = .*/cisco-client-compat = true/' "$ETC/ocserv.conf"
+      sed -i 's/^dtls-legacy = .*/dtls-legacy = true/' "$ETC/ocserv.conf"
+      sed -i 's/^dtls-psk = .*/dtls-psk = false/' "$ETC/ocserv.conf"
+      sed -i 's|^tls-priorities = .*|tls-priorities = "NORMAL:%SERVER_PRECEDENCE:%COMPAT:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1"|' "$ETC/ocserv.conf"
+      sed -i 's/^output-buffer = .*/output-buffer = 0/' "$ETC/ocserv.conf"
+      sed -i 's/^persistent-cookies = .*/persistent-cookies = false/' "$ETC/ocserv.conf"
+      sed -i 's/^cookie-timeout = .*/cookie-timeout = 30/' "$ETC/ocserv.conf"
+      sed -i 's/^dpd = .*/dpd = 60/' "$ETC/ocserv.conf"
+      sed -i 's/^mobile-dpd = .*/mobile-dpd = 1800/' "$ETC/ocserv.conf"
+      sed -i 's/^switch-to-tcp-timeout = .*/switch-to-tcp-timeout = 25/' "$ETC/ocserv.conf"
+      sed -i 's/^max-ban-score = .*/max-ban-score = 80/' "$ETC/ocserv.conf"
       ;;
     *)
-      # baseline: 保持原配置 (安全优先, cisco compat)
+      # modern: 直接用主配置 (跨境优化值)
       ;;
   esac
 }

@@ -71,8 +71,8 @@ ocserv 容器 (外网 + 内网 10.99.78.0/24)  ──iptables SNAT──▶  ipe
 
 分三档，按客户端兼容性与安全要求选择：
 
-1. **安全/兼容优先** → 直接用的 `ocserv.conf`（cisco compat），适合旧 AnyConnect 客户端、不允许丢 PSK 兼容性的场景。
-2. **跨境体验优化** → 基于 `ocserv.conf` + [ocserv-crossborder.conf](./ocserv-crossborder.conf)：DTLS-PSK、TLS1.3、rekey KeyUpdate、MTU 探测、output-buffer、激进 DPD、可选分流。**不降低认证与 cipher 强度**。
+1. **旧客户端兼容** → `bash perf-test.sh baseline` 会临时回退到 cisco compat 配置（仅测试用）；旧 AnyConnect 客户端需此模式，生产请按需另存配置。
+2. **跨境体验优化** → 主配置 [ocserv.conf](./ocserv.conf) 已并入全部优化值（DTLS-PSK、TLS1.3、rekey KeyUpdate、MTU 探测、output-buffer、激进 DPD、可选分流）。旧兼容基线可用 `bash perf-test.sh baseline` 复现对比。**不降低认证与 cipher 强度**。
 3. **极致吞吐（不推荐默认）** → 开启压缩（有 CRIME 类安全风险）、全隧道改分流。仅在对内容无保密要求且已评估风险时使用。
 
 ## 5. 复现命令

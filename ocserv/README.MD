@@ -6,7 +6,7 @@ bash <(wget --no-check-certificate --no-cache -4 -qO- "https://raw.githubusercon
 # 性能 / 跨境体验优化（ocserv 1.6.0 + openconnect v9.21 实测）
 ```
 ocserv/ocserv/PERFORMANCE.md        # 实测数据、结论与反直觉发现
-ocserv/ocserv/ocserv-crossborder.conf  # 跨境体验优化配置模板（安全前提下）
+ocserv/ocserv/ocserv.conf            # 主配置已并入跨境优化（DTLS-PSK/TLS1.3 等）
 ocserv/ocserv/perf-test.sh          # podman 性能/弱网测评脚本
 ocserv/ocserv/Dockerfile.openconnect-perf  # 最新版 openconnect v9.21 测试容器
 ocserv/ocserv/debug.sh              # 容器调试（已换用最新版 openconnect）
