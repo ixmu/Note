@@ -1,45 +1,8 @@
-# wstunnel 服务端白名单授权配置（server 端 --restrict-config 指向本文件）
-# 落地路径: /etc/wstunnel/restrictions.yaml（与服务端单元里的 -v /etc/wstunnel:/etc/wstunnel:ro,z 对应）
-# 语法基准: wstunnel v11.1.0 · 上游参考 restrictions.yaml
-#   https://github.com/erebe/wstunnel/blob/main/restrictions.yaml
-#
-# 判定语义（源码 wstunnel/src/tunnel/server/utils.rs :: AllowTunnelConfig::is_allowed）
-#   · 默认全拒绝：未命中任何 restriction 的升级请求 → HTTP 400 Bad Request（不是 403）
-#   · !PathPrefix 比对的是升级 URI 的「首段」而非完整路径：客户端固定发 GET /<前缀>/events，
-#     服务端 extract_path_prefix() 只取第一段去匹配（源码 utils.rs:71-82 + 单测 606-631）。
-#     ⇒ 下面写 ^cdn-socket-stream$ 是对的（正则对象不含 /events）；写成 ^cdn-socket-stream/events$ 永不命中。
-#     ⇒ 客户端用多段前缀 -P a/b/c 时线上 URI 是 /a/b/c/events，仍只拿首段 a 去比对（实测 §7.11 B5），
-#       所以「多段前缀 + ^cdn-socket-stream$」这种组合是有效的，但 nginx 侧 location 必须覆盖整串 /a/b/c/。
-#     ⇒ 服务端这里只是「校验」，不会替客户端决定前缀：客户端仍必须自己带 -P（本方案）或
-#       WSTUNNEL_HTTP_UPGRADE_PATH_PREFIX，否则前缀退回默认 v1（config.rs:9）→ 请求 /v1/events → 400
-#   · match 内是逻辑与(AND)：路径前缀与 Authorization 必须同时命中
-#   · allow  内是逻辑或(OR)：命中任一 !Tunnel 即放行；多个 restriction 之间按顺序取第一条命中
-#   · port / protocol 留空或不写 = 该维度不限制（所以一定要写，否则等于放开）
-#   · port 支持范围写法 "8080..8089"；上游按字符串解析，建议统一加引号
-#   · 目标是域名时只匹配 host 正则；目标是字面 IP 时只匹配 cidr（两者不会同时生效）
-#   · 本文件保存即热加载，改端口/密码不需要重启服务
-#   · 放行时 journalctl 会打印 "Tunnel accepted due to matched restriction: <name>"
-#     ⇒ 每条规则起个可读的名字，排查时能直接看出是哪条放行的
-#
-# 双重暗号（缺一即拒）
-#   1) 路径前缀  cdn-socket-stream          客户端单元里写死 -P cdn-socket-stream（环境变量入口
-#                                            WSTUNNEL_HTTP_UPGRADE_PATH_PREFIX 存在，但会被 -P 覆盖，勿两处并存）
-#                                            ⇒ 线上 GET /cdn-socket-stream/events
-#   2) Basic     wstunnel:Wstunnel-2026  base64 = d3N0dW5uZWw6V3N0dW5uZWwtMjAyNg==
-#
-# 未声明 !ReverseTunnel ⇒ 反向隧道(-R) 一律禁止。
-#
-# 形态 B（主机 nginx 终结 TLS，本方案当前落地形态）对本文件**零改动**：
-#   · 两条暗号都在 客户端↔nginx 的 TLS 之内，nginx 解密后才转发明文 ws ⇒ 匹配串逐字节不变
-#   · cidr 限制的是**隧道目标地址**（服务端往外连的那个 host:port），不是连接来源 ⇒
-#     反代后连接来源变成 nginx（127.0.0.1）也不影响判定。wstunnel 只是把 X-Forwarded-For 记进
-#     日志字段 forwarded_for=（实测 §7.11 B4），它不参与 restrictions 判定
-#   · 想按来源 IP 收紧就别指望这里（wstunnel 没有按来源放行的维度），在 nginx 侧对该 location 加 allow/deny
-#
-# ⚠ 本次审计的行为变化：旧配置只有「端口白名单 + host:^.*$ + cidr:0/0」，
-#   即任何拿到双暗号的客户端都能把这 6 个端口转给任意主机（SSRF 面）。
-#   现在按 README 的映射表逐条锁死目标；如需退回旧行为，用文件末尾的「宽松回退」替换 allow 段。
-
+# wstunnel 服务端白名单（--restrict-config 指向本文件，落地 /etc/wstunnel/restrictions.yaml）
+# 基准 v11.1.0 · 默认全拒绝（400）；match 内 AND、allow 内 OR；port/protocol 必写，留空=放开
+# !PathPrefix 只比对 URI 首段（不含 /events）；改文件热加载；放行日志含 "Tunnel accepted due to matched restriction: <name>"
+# 双暗号：前缀 cdn-socket-stream + Basic base64（下行），缺一即拒；未声明 !ReverseTunnel ⇒ 禁止 -R
+# 按目标 host:port 判定，不按连接来源；来源 IP 收紧在 nginx 侧做。勿放开 host/cidr（SSRF 面）
 restrictions:
   - name: "auth-tunnels"
     description: "路径前缀 + Basic 双鉴权，仅放行 README 映射表中的 6 条目标"
@@ -47,7 +10,7 @@ restrictions:
       - !PathPrefix "^cdn-socket-stream$"
       - !Authorization "^[Bb]asic +d3N0dW5uZWw6V3N0dW5uZWwtMjAyNg==$"
     allow:
-      # ── 目标是域名的：只看 host 正则（cidr 此处不参与判定，保留默认值仅为可读）──
+      # 域名目标：只看 host 正则，cidr 为默认占位不参与判定
       # 本地 2223 → gw.pyproxy.com:2222
       - !Tunnel
         protocol:
@@ -92,7 +55,7 @@ restrictions:
         cidr:
           - "0.0.0.0/0"
           - "::/0"
-      # ── 目标是字面 IP 的：只看 cidr，host 正则不参与（写法对齐上游生成逻辑 "^$"）──
+      # 字面 IP 目标：只看 cidr，host "^$" 为占位
       # 本地 10000 → 43.134.70.211:9999
       - !Tunnel
         protocol:
@@ -113,21 +76,3 @@ restrictions:
         host: "^$"
         cidr:
           - "45.149.172.51/32"
-
-# ── 宽松回退（需要旧行为时，用下面这段整体替换上面的 allow: 段）───────────────
-#    allow:
-#      - !Tunnel
-#        protocol:
-#          - Tcp
-#          - Udp
-#        port:
-#          - "2222"
-#          - "5001"
-#          - "8100"
-#          - "9999"
-#          - "10000"
-#          - "55688"
-#        host: "^.*$"
-#        cidr:
-#          - "0.0.0.0/0"
-#          - "::/0"
