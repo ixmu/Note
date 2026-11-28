@@ -10,7 +10,7 @@
 #
 # 说明:
 #   - 服务端镜像: docker.io/ocserv/ocserv:1.6.0 (最新稳定版)
-#   - 客户端镜像: docker.io/gibby/openconnect (anyconnect 协议)
+#   - 客户端镜像: ocserv-openconnect-perf:v9.21 (最新版 openconnect v9.21, 见 Dockerfile.openconnect-perf)
 #   - 服务端 --debug 3 / --log-stderr 便于观察握手、认证、DTLS 全过程
 #   - 客户端使用 --servercert pin-sha256:... (新版 openconnect 已移除 --no-cert-check)
 #   - 配置里的证书名 server-cert.pem 等与镜像默认不同, 脚本会自动建软链
@@ -18,11 +18,11 @@
 set -u
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 IMG_SERVER="docker.io/ocserv/ocserv:1.6.0"
-IMG_CLIENT="docker.io/gibby/openconnect:latest"
+IMG_CLIENT="ocserv-openconnect-perf:v9.21"   # 自建最新版 openconnect v9.21 (见 Dockerfile.openconnect-perf)
 NET="ocserv-debug-net"
 SRV="ocserv-debug-srv"
 CLIENT="ocserv-debug-client"
-SERVER_IP="10.99.77.2"
+SERVER_IP=""   # 动态获取: 见 get_server_ip()
 CONF="$HERE/ocserv.conf"
 GROUP_DIR="$HERE/config-per-group"
 WORK="/tmp/ocserv-debug-$(id -u)"
@@ -69,6 +69,10 @@ function ensure_net() {
     podman network create --subnet 10.99.77.0/24 "$NET" >/dev/null
 }
 
+function get_server_ip() {
+  podman inspect "$SRV" --format "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" 2>/dev/null
+}
+
 function get_pin() {
   openssl x509 -in "$ETC/server-cert.pem" -pubkey -noout | \
     openssl pkey -pubin -outform der 2>/dev/null | \
@@ -105,16 +109,25 @@ function do_client() {
   ensure_net
   local pin
   pin="$(get_pin)"
+  SERVER_IP="$(get_server_ip)"
   echo "=== client: openconnect(anyconnect) -> $SERVER_IP:443 ==="
   echo "servercert: $pin"
   # --passwd-on-stdin 让密码从 stdin 读取, 避免非 tty 下 fgets 失败
   # 客户端需要 /dev/net/tun 才能完成隧道 (无 tun 时仅到 DTLS 后失败)
   local tunarg=""
   [ -e /dev/net/tun ] && tunarg="-v /dev/net/tun:/dev/net/tun"
-  # 客户端建立隧道后会持续运行, timeout 12s 发送 SIGTERM 触发 openconnect 优雅断开
-  echo "$PASS" | timeout 12 podman run -i --rm --network "$NET" --privileged \
-    $tunarg "$IMG_CLIENT" sh -c "openconnect --protocol=anyconnect --servercert '$pin' \
-      --passwd-on-stdin -u '$USER' $SERVER_IP:443 2>&1"
+  # 客户端用 --background 后台建隧道, 验证后 kill pid 优雅断开
+  # 用 --background 在容器内连接, 避免 podman run -i + timeout 的管道挂起问题
+  podman run --rm --network "$NET" --privileged \
+    $tunarg "$IMG_CLIENT" sh -c "
+      echo '$PASS' | openconnect --protocol=anyconnect --servercert '$pin' \
+        --passwd-on-stdin -u '$USER' --background --pid-file=/tmp/oc.pid \
+        $SERVER_IP:443 >/tmp/oc.log 2>&1
+      for i in \$(seq 1 20); do ip link show tun0 >/dev/null 2>&1 && break; sleep 0.5; done
+      echo '--- tunnel ---'; ip -4 addr show tun0 2>&1 | head -3
+      echo '--- handshake ---'; grep -iE 'DTLS|CSTP|Configured|Connected to HTTPS' /tmp/oc.log 2>/dev/null | head -6 || true
+      kill \$(cat /tmp/oc.pid) 2>/dev/null
+    "
   echo "=== server logs ==="
   podman logs "$SRV" 2>&1 | tail -40
 }
