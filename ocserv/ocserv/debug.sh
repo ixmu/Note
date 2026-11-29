@@ -32,9 +32,9 @@ USER="${OCDEBUG_USER:-test}"
 PASS="${OCDEBUG_PASS:-testpass}"
 
 function prepare() {
-  mkdir -p "$ETC/group" "$RUN"
+  mkdir -p "$ETC/config-per-group" "$ETC/config-per-user" "$RUN"
   cp -f "$CONF" "$ETC/ocserv.conf"
-  [ -d "$GROUP_DIR" ] && cp -rf "$GROUP_DIR"/. "$ETC/group/" 2>/dev/null
+  [ -d "$GROUP_DIR" ] && cp -rf "$GROUP_DIR"/. "$ETC/config-per-group/" 2>/dev/null
 
   cd "$ETC" || return 1
   # 证书: 若不存在则生成自签证书 (按配置里的文件名)

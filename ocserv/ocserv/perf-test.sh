@@ -45,8 +45,8 @@ net_ip() {
 }
 
 function prep_certs() {
-  mkdir -p "$ETC/group" "$RUN"
-  cp -rf "$HERE/config-per-group"/. "$ETC/group/" 2>/dev/null
+  mkdir -p "$ETC/config-per-group" "$ETC/config-per-user" "$RUN"
+  cp -rf "$HERE/config-per-group"/. "$ETC/config-per-group/" 2>/dev/null
   cd "$ETC" || return 1
   [ -f server-ca.pem ] || openssl req -x509 -sha256 -newkey ec \
     -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
