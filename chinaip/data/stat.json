@@ -1,0 +1,224 @@
+{
+ "generated": "2026-11-28T10:21:41",
+ "date": "2026-11-28",
+ "elapsed_sec": 932.2945597171783,
+ "argv": [
+  "build",
+  "--rib",
+  ".cache/rib.20261125.0000.bz2"
+ ],
+ "lists": {
+  "china": {
+   "v4_prefixes": 5659,
+   "v6_prefixes": 2038,
+   "v4_addresses": 345753855,
+   "v6_addresses": 5434740089138402490716691089063936,
+   "title": "中国（全部）",
+   "file": "china"
+  },
+  "china-broadcast": {
+   "v4_prefixes": 1543,
+   "v6_prefixes": 74,
+   "v4_addresses": 5799958,
+   "v6_addresses": 178025682378477786187322431111168,
+   "title": "中国广电",
+   "file": "china-broadcast"
+  },
+  "china-cernet": {
+   "v4_prefixes": 132,
+   "v6_prefixes": 33,
+   "v4_addresses": 17118272,
+   "v6_addresses": 819456907854626616407979397742592,
+   "title": "中国教育网",
+   "file": "china-cernet"
+  },
+  "china-cstnet": {
+   "v4_prefixes": 87,
+   "v6_prefixes": 5,
+   "v4_addresses": 1376748,
+   "v6_addresses": 1505337505622661643535684468736,
+   "title": "中国科技网",
+   "file": "china-cstnet"
+  },
+  "china-mobile": {
+   "v4_prefixes": 452,
+   "v6_prefixes": 6,
+   "v4_addresses": 59549794,
+   "v6_addresses": 497156719777008718399488288358400,
+   "title": "中国移动",
+   "file": "china-mobile"
+  },
+  "china-telecom": {
+   "v4_prefixes": 8473,
+   "v6_prefixes": 28,
+   "v4_addresses": 127001962,
+   "v6_addresses": 1300054924741192613645608554594304,
+   "title": "中国电信",
+   "file": "china-telecom"
+  },
+  "china-unicom": {
+   "v4_prefixes": 6105,
+   "v6_prefixes": 8,
+   "v4_addresses": 72624967,
+   "v6_addresses": 324914715022736981919819710332928,
+   "title": "中国联通",
+   "file": "china-unicom"
+  }
+ },
+ "sources": [
+  {
+   "name": "rir_stats",
+   "status": "ok",
+   "detail": "CN IPv4 3.43亿 / IPv6 2034 段，CN ASN 829 个"
+  },
+  {
+   "name": "apnic_inetnum",
+   "status": "ok",
+   "detail": "对象 1315946"
+  },
+  {
+   "name": "apnic_inet6num",
+   "status": "ok",
+   "detail": "对象 157904"
+  },
+  {
+   "name": "apnic_route",
+   "status": "ok",
+   "detail": "对象 902312"
+  },
+  {
+   "name": "apnic_route6",
+   "status": "ok",
+   "detail": "对象 930195"
+  },
+  {
+   "name": "apnic_autnum",
+   "status": "ok",
+   "detail": "对象 26282"
+  },
+  {
+   "name": "ripe_asn_names",
+   "status": "ok",
+   "detail": "ASN 名称 123350 条"
+  },
+  {
+   "name": "ipcn_ipv4",
+   "status": "跳过",
+   "detail": "境外网络常不可达，境内机器上可启用"
+  },
+  {
+   "name": "ipcn_ipv6",
+   "status": "跳过",
+   "detail": "境外网络常不可达，境内机器上可启用"
+  },
+  {
+   "name": "ipcn",
+   "status": "跳过",
+   "detail": "无可用数据（境外访问受限）"
+  },
+  {
+   "name": "reference",
+   "status": "ok",
+   "detail": "6241 条，模式 china（gaoyifan/china-operator-ip (ip-lists branch)）"
+  },
+  {
+   "name": "bgp:local",
+   "status": "ok",
+   "detail": "与境内相关的前缀 1420480 条，764 秒"
+  }
+ ],
+ "conflicts": {
+  "by_rank": {
+   "WHOIS/IRR 注册": {
+    "prefixes": 374398,
+    "v4": 320351527,
+    "v6": 3713504055080990296663529443295238
+   }
+  },
+  "multi_label_prefixes": 19949,
+  "china_other_addresses_v4": 62282154
+ },
+ "reference": {
+  "china": {
+   "ref_prefixes": 4363,
+   "ref_addresses_v4": 344318205,
+   "covered_by_us_pct": 99.99999970957097,
+   "us_covered_by_ref_pct": 99.58477657465309,
+   "ref_v6_prefixes": 0
+  }
+ },
+ "bgp": {
+  "records": 20521382,
+  "used": 0,
+  "prefixes": 1420480,
+  "collectors": [
+   "local"
+  ]
+ },
+ "unmatched_asn": [],
+ "counts": {
+  "labels": 391257,
+  "labels_unusable": 2915100,
+  "cn_asn": 6641,
+  "unregistered_v4": 0,
+  "whois_country_cc_v4": 350917992,
+  "whois_country_cc_v6_prefixes": 2078
+ },
+ "checks": [
+  {
+   "name": "中国 IPv4 地址总数",
+   "ok": true,
+   "detail": "3.46亿（阈值 3.30亿）"
+  },
+  {
+   "name": "中国 IPv6 前缀数",
+   "ok": true,
+   "detail": "2038（阈值 1500）"
+  },
+  {
+   "name": "中国广电 IPv4 规模",
+   "ok": true,
+   "detail": "580.00万（阈值 200.00万）"
+  },
+  {
+   "name": "中国教育网 IPv4 规模",
+   "ok": true,
+   "detail": "1711.83万（阈值 300.00万）"
+  },
+  {
+   "name": "中国科技网 IPv4 规模",
+   "ok": true,
+   "detail": "137.67万（阈值 30.00万）"
+  },
+  {
+   "name": "中国移动 IPv4 规模",
+   "ok": true,
+   "detail": "5954.98万（阈值 4000.00万）"
+  },
+  {
+   "name": "中国电信 IPv4 规模",
+   "ok": true,
+   "detail": "1.27亿（阈值 1.00亿）"
+  },
+  {
+   "name": "中国联通 IPv4 规模",
+   "ok": true,
+   "detail": "7262.50万（阈值 6000.00万）"
+  },
+  {
+   "name": "运营商列表互相且对china的包含关系",
+   "ok": true,
+   "detail": "0 个前缀不在中国列表内（应为 0，互斥性由刷漆算法保证）"
+  },
+  {
+   "name": "中国列表中未能判定运营商的比例",
+   "ok": true,
+   "detail": "18.0%（上限 45.0%）"
+  },
+  {
+   "name": "与中国列表上次构建相比的跌幅",
+   "ok": true,
+   "detail": "0.0%（上限 15.0%，上次 3.46亿）"
+  }
+ ]
+}

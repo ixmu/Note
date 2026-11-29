@@ -1,0 +1,377 @@
+{
+ "_comment": "中国运营商归类规则。ASN 逐个用 RIPE asn.txt / APNIC aut-num 校验过国家码，只保留 CN 的；priority 大者优先。",
+ "cn_country_codes": [
+  "CN"
+ ],
+ "max_hops": 2,
+ "china": {
+  "_comment": "中国全量列表 = RIR 登记表标 CN 的地址段 ∪ ip.cn/参考库判定为境内的地址段 ∪ 无任何登记信息但由可信国内 ASN 宣告的地址段 ∪ 手工补充 − 手工剔除；operators_require_china=true 时各运营商列表自动是国内列表的子集",
+  "operators_require_china": true,
+  "include_whois_country_cc": false,
+  "_comment_include_whois_country_cc": "实测：打开后多出的 847 万地址全部落在 RIR 明确标注为 SG/HK/AU 的分配块里（43.0.0.0/10、8.128.0.0/11、149.129.64.0/18 等阿里云海外），WHOIS 的 country 是注册机构所在国而不是 IP 使用地，故默认关闭",
+  "trusted_backbone_asn": [
+   4134,
+   4809,
+   4811,
+   4812,
+   4813,
+   4815,
+   4816,
+   4835,
+   4837,
+   7497,
+   7641,
+   9394,
+   9800,
+   9808,
+   9929,
+   10206,
+   4659,
+   4799,
+   4808,
+   4814,
+   146788,
+   17428,
+   17621,
+   17622,
+   17623,
+   17633,
+   17638,
+   17672,
+   17785,
+   17799,
+   17816,
+   17883,
+   17896,
+   17897,
+   17923,
+   17965,
+   4538,
+   23910,
+   4839,
+   4789,
+   4840,
+   58543,
+   63569,
+   134762
+  ],
+  "exclude_asn": [
+   45102,
+   142111,
+   134963
+  ],
+  "manual_include_v4": [],
+  "manual_exclude_v4": [
+   "1.202.161.153/32"
+  ],
+  "manual_include_v6": [],
+  "manual_exclude_v6": []
+ },
+ "operators": [
+  {
+   "key": "china-cernet",
+   "name": "中国教育网",
+   "priority": 90,
+   "in_china": true,
+   "asn": [
+    4538,
+    4789,
+    4839,
+    4840,
+    18011,
+    23910,
+    23911,
+    23912,
+    24353,
+    24354,
+    24355,
+    24356,
+    24357,
+    24358,
+    24359,
+    24360,
+    24361,
+    24362,
+    24363,
+    24364,
+    24365,
+    24366,
+    24367,
+    24368,
+    24369,
+    24370,
+    24371,
+    24372,
+    38255,
+    38272,
+    38585,
+    38587,
+    45567,
+    45576,
+    55826,
+    59201,
+    131490
+   ],
+   "asn_exclude": [],
+   "patterns": [
+    "(?i)\\bcernet\\b|cernet\\d|edu\\.cn\\b|education and research|教育网|教科网|科研网|CERNAP\\d",
+    "(?i)\\bcampus network\\b|next generation internet|\\bcngi\\b"
+   ],
+   "anti_patterns": [
+    "(?i)cbedu|education solutions|overseas|foreign study|\\beducation (college|institute)\\b"
+   ],
+   "mntainers": [
+    "(?i)MAINT-AP?-?CERNET",
+    "(?i)MAINT-CNGI",
+    "(?i)MAINT-CCERNET"
+   ],
+   "notes": "CERNET/CERNET2 骨干、CERNET2 各高校 IX、CERNAP；高校自建 ASN 由 WHOIS/aut-num 文本兜底"
+  },
+  {
+   "key": "china-cstnet",
+   "name": "中国科技网",
+   "priority": 85,
+   "in_china": true,
+   "asn": [
+    7497,
+    17735,
+    17775,
+    17965,
+    37944
+   ],
+   "asn_exclude": [],
+   "patterns": [
+    "(?i)\\bcstnet\\b|science and technology network|中国?科技网|中科院计算机网络信息中心|shanghai science and technology network"
+   ],
+   "anti_patterns": [],
+   "mntainers": [
+    "(?i)MAINT-CSTNET",
+    "(?i)MAINT-CNIC",
+    "(?i)MAINT-AP-CSTNET"
+   ],
+   "notes": "AS17775 上海科技网（STN）与中科院科技网同源，一并归入；AS9394 铁通已并移动，见 china-mobile"
+  },
+  {
+   "key": "china-broadcast",
+   "name": "中国广电",
+   "priority": 80,
+   "in_china": true,
+   "asn": [
+    7641,
+    9812,
+    17429,
+    17969,
+    23840,
+    23844,
+    23846,
+    23850,
+    24143,
+    24415,
+    24417,
+    38338,
+    38355,
+    45106,
+    55960,
+    55961,
+    55977,
+    55983,
+    58834,
+    58852,
+    59016,
+    59022,
+    59026,
+    59084,
+    63530,
+    63581,
+    63590,
+    63607,
+    63621,
+    63686,
+    63704,
+    63719,
+    131132,
+    131319,
+    131506,
+    131562,
+    131565,
+    135011,
+    137725,
+    137755,
+    146788,
+    146802,
+    146821,
+    146838,
+    151237,
+    151277
+   ],
+   "asn_exclude": [],
+   "patterns": [
+    "(?i)china broadcasting|broadcast(ing)?\\s*(&|and|')?\\s*(tv|television)|radio\\s*(&|and|')\\s*(tv|television)|\\bcable (tv|network|television|corporation)\\b|\\bcatv\\b|guangdian|\\bgdtn\\b|广电|有线(电视|网络)|广播电视",
+    "(?i)oriental cable|歌华|guanghuan|\\bwasu\\b|\\bcbn\\b|\\bgbn\\b|cable television network"
+   ],
+   "anti_patterns": [
+    "(?i)cable & wireless|cable?&\\s?wireless|broadcast satellite|monitoring center|radio international|\\bgov\\b|wireless local loop"
+   ],
+   "mntainers": [
+    "(?i)MAINT-CBN",
+    "(?i)MAINT-CHINABTN",
+    "(?i)MAINT-CATV",
+    "(?i)MAINT-GDGT",
+    "(?i)MAINT-CBN-AP"
+   ],
+   "notes": "中国广电（中国广播电视网络集团，AS7641/146788 等）及各省市有线电视网络；移动 700M 共建共享的号段以 AS9808 宣告，归属存在客观歧义"
+  },
+  {
+   "key": "china-mobile",
+   "name": "中国移动",
+   "priority": 70,
+   "in_china": true,
+   "asn": [
+    9394,
+    9808,
+    24059,
+    24138,
+    24311,
+    24400,
+    24425,
+    24444,
+    24445,
+    24547,
+    38019,
+    38370,
+    45057,
+    45069,
+    45120,
+    56040,
+    56041,
+    56042,
+    56043,
+    56044,
+    56045,
+    56046,
+    56047,
+    56048
+   ],
+   "asn_exclude": [
+    17429
+   ],
+   "patterns": [
+    "(?i)china ?mobile|chinamobile|\\bcmcc\\b|\\bcmnet\\b|\\btietong\\b|china railway|移动|铁通"
+   ],
+   "anti_patterns": [
+    "(?i)mobile communi(cations)? (college|institute|universit)|\\bmobie\\b|two degrees"
+   ],
+   "mntainers": [
+    "(?i)MAINT-CMCC",
+    "(?i)MAINT-CMNET",
+    "(?i)MAINT-CNMT",
+    "(?i)MAINT-TIETONG"
+   ],
+   "notes": "含原中国铁通（AS9394/24138/24425/38370 等，已并入移动）"
+  },
+  {
+   "key": "china-telecom",
+   "name": "中国电信",
+   "priority": 60,
+   "in_china": true,
+   "asn": [
+    4134,
+    4809,
+    4810,
+    4811,
+    4812,
+    4813,
+    4815,
+    4816,
+    4835,
+    17442,
+    17633,
+    17638,
+    17672,
+    17777,
+    17785,
+    17799,
+    17883,
+    17896,
+    17897,
+    17923,
+    23650,
+    23724,
+    38283,
+    55877,
+    58466,
+    58517,
+    58518,
+    58519,
+    58520,
+    58539,
+    58540,
+    58541,
+    58542,
+    58543,
+    58563,
+    58564,
+    58565,
+    58566,
+    58567,
+    58568,
+    63569,
+    134762,
+    134767,
+    140636
+   ],
+   "asn_exclude": [],
+   "patterns": [
+    "(?i)chinanet|china ?telecom|chinatelecom|\\bctc\\b|电信|天翼|\\bchtn\\b",
+    "(?i)china telecom(mu|nication)?s? (corp|group|corporation)"
+   ],
+   "anti_patterns": [
+    "(?i)telecomun|\\btelecom\\s*(africa|malaysia|singapore|americas|international gmbh)\\b"
+   ],
+   "mntainers": [
+    "(?i)MAINT-CHINANET",
+    "(?i)MAINT-CTG",
+    "(?i)MAINT-CNCGROUP-CT",
+    "(?i)MAINT-CHINATELECOM",
+    "(?i)MAINT-CT-CN"
+   ],
+   "notes": "含 CN2(AS4809)、省内网与 IDC；AS18344 描述含 CHINANET 但属北方网通体系，见 china-unicom"
+  },
+  {
+   "key": "china-unicom",
+   "name": "中国联通",
+   "priority": 50,
+   "in_china": true,
+   "asn": [
+    4659,
+    4799,
+    4808,
+    4814,
+    4837,
+    9800,
+    9929,
+    10206,
+    17621,
+    17622,
+    17623,
+    17776,
+    17816,
+    18344
+   ],
+   "asn_exclude": [],
+   "patterns": [
+    "(?i)china ?unicom|\\bunicom\\b|china ?169|\\bcncn\\b|cnc-?group|\\bcuii\\b|吉通|联通|网通|network communications corporation"
+   ],
+   "anti_patterns": [
+    "(?i)\\bcnc\\b.*(machine|tools|textile)|unicom.*global limited"
+   ],
+   "mntainers": [
+    "(?i)MAINT-CNC",
+    "(?i)MAINT-CU-AP",
+    "(?i)MAINT-CNCGROUP",
+    "(?i)MAINT-CU"
+   ],
+   "notes": "含原中国网通/吉通体系（AS4659/4799/18344）与联通国际 CUII(AS9929)"
+  }
+ ]
+}
