@@ -1,0 +1,5 @@
+此目录保留为空。
+
+config-per-user 用于按用户名加载同名覆盖文件；不要与 config-per-group 共用同一目录，
+否则同名组文件会被 per-user 和 per-group 各加载一次，导致 route/no-route 重复下发。
+需要覆盖某用户时，在此新建与用户名同名的文件即可。

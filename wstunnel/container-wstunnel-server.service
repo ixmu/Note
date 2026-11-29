@@ -1,0 +1,44 @@
+# wstunnel 服务端 systemd unit · v11.1.0（与 container-wstunnel-client.service 成对）
+# 安装: install -Dm644 container-wstunnel-server.service ~/.config/systemd/user/
+# 自检: systemd-analyze --user verify ~/.config/systemd/user/container-wstunnel-server.service
+# 当前形态 B：nginx 终结 TLS，容器跑明文 ws://[::]:55443，端口只发布回环；配套 nginx/tunnel.example.com.conf
+#   退回形态 A（wstunnel 自持 TLS）见 README §3.5：子命令改 wss，恢复 --tls-certificate/--tls-private-key 与 -p 55443:55443
+# 配置目录 /etc/wstunnel 只读挂载（当前仅 restrictions.yaml）
+[Unit]
+Description=Podman container-wstunnel-server.service
+Documentation=man:podman-generate-systemd(1)
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=%t/containers
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Restart=always
+TimeoutStopSec=70
+# ⚠ --user 0:0 使容器内 root 能读属主为部署者的 600 私钥；,z 为 SELinux 共享标签
+ExecStart=/usr/bin/podman run \
+        --cidfile=%t/%n.ctr-id \
+        --cgroups=no-conmon \
+        --rm \
+        --sdnotify=conmon \
+        --replace \
+        -d \
+        --name wstunnel-server \
+        --label io.containers.autoupdate=registry \
+        --network podmanv6 \
+        -p 127.0.0.1:55443:55443 \
+        --user 0:0 \
+        -v /etc/wstunnel:/etc/wstunnel:ro,z ghcr.io/erebe/wstunnel:latest /home/app/wstunnel server \
+        --restrict-config /etc/wstunnel/restrictions.yaml ws://[::]:55443
+ExecStop=/usr/bin/podman stop \
+        --ignore -t 10 \
+        --cidfile=%t/%n.ctr-id
+ExecStopPost=/usr/bin/podman rm \
+        -f \
+        --ignore -t 10 \
+        --cidfile=%t/%n.ctr-id
+Type=notify
+NotifyAccess=all
+
+[Install]
+WantedBy=default.target

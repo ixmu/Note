@@ -101,7 +101,7 @@ CURL_INSECURE="${CURL_INSECURE:-0}"            # 1=跳过HTTPS证书校验(仅�
 # 追加写入的日志文件,留空表示只输出到标准输出(交给 cron 重定向)
 LOG_FILE="${LOG_FILE:-/var/log/dnsmgr-cert.log}"
 
-# 启用的模块(空格分隔,按书写顺序执行)。内置: custom_cmd reload notify
+# 启用的模块(空格分隔,按书写顺序执行)。内置: custom_cmd reload synology notify
 # 下载后的自定义操作用 custom_cmd(填 CUSTOM_CMD 或命令行 --cmd),不再另设自定义模块区
 MODULES="${MODULES:-custom_cmd reload}"
 
@@ -124,6 +124,17 @@ CUSTOM_CMD_SHELL="${CUSTOM_CMD_SHELL:-bash}"                # 执行下面三类
 # RELOAD_CMD='nginx -t && systemctl reload nginx'
 # RELOAD_CMD='systemctl reload haproxy'
 RELOAD_CMD="${RELOAD_CMD:-}"
+
+#---- 模块 synology 的参数: 覆盖群晖本机即将过期的证书 ----
+# 逻辑: 在 SYNO_CERT_ROOT 下按 cert.pem 的 SAN/CN 与下载证书的域名匹配,匹配到才覆盖
+#       只覆盖群晖本机已有证书,不会新建证书条目; 无匹配时仅提示,不影响整体退出码
+SYNO_CERT_ROOT="${SYNO_CERT_ROOT:-/usr/syno/etc/certificate}"   # 群晖证书根目录(DSM 7 默认值)
+SYNO_CERT_NAME="${SYNO_CERT_NAME:-cert.pem}"                    # 群晖证书文件名
+SYNO_KEY_NAME="${SYNO_KEY_NAME:-privkey.pem}"                   # 群晖私钥文件名
+SYNO_REPLACE_DAYS="${SYNO_REPLACE_DAYS:-0}"                     # 0=只要匹配就覆盖; >0=本机证书剩余不足该天数才覆盖
+SYNO_SKIP_TEMPLATE="${SYNO_SKIP_TEMPLATE:-1}"                   # 1=跳过 /_template/ 目录,避免误改模板
+SYNO_FULLCHAIN_SYNC="${SYNO_FULLCHAIN_SYNC:-1}"                 # 1=fullchain.pem 为普通文件时同步覆盖
+SYNO_RELOAD_CMD="${SYNO_RELOAD_CMD:-}"                          # 覆盖后统一执行的群晖重载命令,留空则不重启
 
 #---- 模块 notify 的参数: 剩余有效期不足 WARN_DAYS 天时告警(告警文本经标准输入传给命令) ----
 # NOTIFY_CMD='mail -s "dnsmgr证书到期提醒" admin@example.com'
@@ -264,6 +275,8 @@ $PROG v$VERSION -- dnsmgr SSL 证书自动下载(单文件 / 模块化版)
       API_BASE API_UID API_KEY CERT_IDS OUT_DIR WARN_DAYS RENEW_DAYS FORCE_DOWNLOAD HTTP_TIMEOUT
       HTTP_RETRIES CURL_INSECURE LOG_FILE MODULES
       CUSTOM_CMD CUSTOM_CMD_ON_CHANGE_ONLY CUSTOM_CMD_SHELL RELOAD_CMD NOTIFY_CMD
+      SYNO_CERT_ROOT SYNO_CERT_NAME SYNO_KEY_NAME SYNO_REPLACE_DAYS
+      SYNO_SKIP_TEMPLATE SYNO_FULLCHAIN_SYNC SYNO_RELOAD_CMD
 
 定时任务(服务器部署):
   放到 /usr/local/bin 并 chmod 755,先手动 check 自检,再 crontab -e 挂上(锁文件已防并发):
@@ -503,6 +516,184 @@ module_reload_final() {
     "${CUSTOM_CMD_SHELL:-bash}" -c "$RELOAD_CMD"
     if [ $? -ne 0 ]; then
         return 1
+    fi
+    return 0
+}
+
+#---------------- 群晖(Synology)证书覆盖模块 ----------------
+# 适合群晖本机直接运行: dnsmgr 证书下载、校验通过后,按域名匹配并覆盖本机已有证书
+# 匹配范围: SYNO_CERT_ROOT 下所有 cert.pem(含 _archive 及服务目录里的符号链接)
+module_synology_init() {
+    num_or_die "SYNO_REPLACE_DAYS(群晖覆盖阈值)" "$SYNO_REPLACE_DAYS"
+    if [ ! -d "$SYNO_CERT_ROOT" ]; then
+        warn "模块 synology : 证书根目录不存在: $SYNO_CERT_ROOT(请确认是否在群晖上运行)"
+    fi
+    if [ "$(id -u)" != "0" ]; then
+        warn "模块 synology : 当前不是 root 用户,覆盖 /usr/syno/etc/certificate 可能失败"
+    fi
+    if ! have openssl; then
+        warn "模块 synology : 未安装 openssl,无法解析证书域名,该模块可能不会覆盖证书"
+    fi
+    if [ -z "$SYNO_CERT_NAME" ] || [ -z "$SYNO_KEY_NAME" ]; then
+        warn "模块 synology : SYNO_CERT_NAME/SYNO_KEY_NAME 不能为空,覆盖功能将被跳过"
+    fi
+    SYNO_CHANGE_FLAG=""
+}
+
+# syno_cert_domains <证书文件>   提取证书里的 SAN/CN 域名,空格分隔; 失败返回空
+syno_cert_domains() {
+    _crt=$1
+    _doms=""
+    if have openssl; then
+        _doms=$(openssl x509 -in "$_crt" -noout -ext subjectAltName 2>/dev/null \
+                | sed -n 's/.*DNS:\([^, ]*\).*/\1/p' | tr '\n' ' ')
+        _doms=$(printf '%s' "$_doms" | sed 's/  */ /g; s/^ //; s/ $//')
+        if [ -z "$_doms" ]; then
+            _doms=$(openssl x509 -in "$_crt" -noout -subject 2>/dev/null \
+                    | sed -n 's/.*CN *= *\([^,/" ]*\).*/\1/p')
+        fi
+    fi
+    printf '%s' "$_doms"
+}
+
+# syno_domain_overlap <域名列表1> <域名列表2>   两个证书有相同域名时返回 0
+syno_domain_overlap() {
+    _l1=$1
+    _l2=$2
+    for _d in $_l1; do
+        case " $_l2 " in
+            *" $_d "*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# syno_copy_cert_to_dir <群晖证书目录>   覆盖该目录下的 cert.pem / privkey.pem
+syno_copy_cert_to_dir() {
+    _tdir=$1
+    _tcert="$_tdir/$SYNO_CERT_NAME"
+    _tkey="$_tdir/$SYNO_KEY_NAME"
+    if [ ! -f "$_tcert" ]; then
+        warn "模块 synology : 目标证书不存在,跳过: $_tcert"
+        return 1
+    fi
+    if [ ! -f "$_tkey" ]; then
+        warn "模块 synology : 目标私钥不存在,跳过: $_tkey"
+        return 1
+    fi
+    if cmp -s "$CERT_FILE" "$_tcert" && cmp -s "$KEY_FILE" "$_tkey"; then
+        info "模块 synology : 证书内容相同,跳过覆盖: $_tdir"
+        return 0
+    fi
+    cp -p "$_tcert" "$_tcert.bak" 2>/dev/null || :
+    cp -p "$_tkey" "$_tkey.bak" 2>/dev/null || :
+    cp -f "$CERT_FILE" "$_tcert" || { warn "模块 synology : 覆盖证书失败: $_tcert"; return 1; }
+    chmod 644 "$_tcert" 2>/dev/null || :
+    cp -f "$KEY_FILE" "$_tkey" || { warn "模块 synology : 覆盖私钥失败: $_tkey"; return 1; }
+    chmod 600 "$_tkey" 2>/dev/null || :
+    if [ "$SYNO_FULLCHAIN_SYNC" = "1" ] && [ -f "$_tdir/fullchain.pem" ] && [ ! -L "$_tdir/fullchain.pem" ]; then
+        cp -f "$CERT_FILE" "$_tdir/fullchain.pem" || warn "模块 synology : 覆盖 fullchain.pem 失败: $_tdir/fullchain.pem"
+        chmod 644 "$_tdir/fullchain.pem" 2>/dev/null || :
+    fi
+    info "模块 synology : 已覆盖本机证书目录: $_tdir"
+    return 0
+}
+
+module_synology_post_download() {
+    if [ ! -d "$SYNO_CERT_ROOT" ]; then
+        error "模块 synology : 证书根目录不存在: $SYNO_CERT_ROOT"
+        return 1
+    fi
+    if [ -z "$SYNO_CERT_NAME" ] || [ -z "$SYNO_KEY_NAME" ]; then
+        warn "模块 synology : SYNO_CERT_NAME/SYNO_KEY_NAME 未配置,跳过覆盖"
+        return 0
+    fi
+    if ! have openssl; then
+        error "模块 synology : 需要 openssl 解析证书域名以匹配本机证书,请先安装"
+        return 1
+    fi
+    if [ ! -f "$KEY_FILE" ]; then
+        error "模块 synology : 下载的证书缺少私钥文件,不适合覆盖群晖证书: $KEY_FILE"
+        return 1
+    fi
+
+    _nd=$(syno_cert_domains "$CERT_FILE")
+    if [ -z "$_nd" ]; then
+        warn "模块 synology : 读不出下载证书的域名,跳过覆盖: $CERT_FILE"
+        return 0
+    fi
+
+    if [ -z "$SYNO_CHANGE_FLAG" ]; then
+        SYNO_CHANGE_FLAG=$(mktemp "${TMPDIR:-/tmp}/dnsmgr-cert-synology.XXXXXX") || SYNO_CHANGE_FLAG=""
+    fi
+    _matched=0
+    _replaced=0
+    _cand=$(find "$SYNO_CERT_ROOT" -name "$SYNO_CERT_NAME" \( -type f -o -type l \) 2>/dev/null || :)
+    for _c in $_cand; do
+        _tdir=$(dirname "$_c")
+        if [ -L "$_c" ] && have readlink; then
+            _tc=$(readlink -f "$_c" 2>/dev/null || :)
+            if [ -n "$_tc" ]; then
+                _tdir=$(dirname "$_tc")
+            fi
+        fi
+        if [ "$SYNO_SKIP_TEMPLATE" = "1" ]; then
+            case "$_tdir" in
+                */_template/*) continue ;;
+            esac
+        fi
+        _ed=$(syno_cert_domains "$_tdir/$SYNO_CERT_NAME")
+        if [ -z "$_ed" ]; then
+            continue
+        fi
+        if ! syno_domain_overlap "$_nd" "$_ed"; then
+            continue
+        fi
+        _matched=1
+        if [ "$SYNO_REPLACE_DAYS" -gt 0 ]; then
+            _edays=$(remaining_days "$_tdir/$SYNO_CERT_NAME")
+            if [ -n "$_edays" ] && [ "$_edays" -ge "$SYNO_REPLACE_DAYS" ]; then
+                info "模块 synology : 本机证书剩余 $_edays 天(>= 阈值 $SYNO_REPLACE_DAYS),跳过覆盖: $_tdir"
+                continue
+            fi
+        fi
+        if syno_copy_cert_to_dir "$_tdir"; then
+            _replaced=1
+            if [ -n "$SYNO_CHANGE_FLAG" ] && [ -f "$SYNO_CHANGE_FLAG" ]; then
+                case "$(cat "$SYNO_CHANGE_FLAG" 2>/dev/null)" in
+                    *"$_tdir"*) : ;;
+                    *) echo "$_tdir" >>"$SYNO_CHANGE_FLAG" ;;
+                esac
+            fi
+        fi
+    done
+
+    if [ "$_matched" = "0" ]; then
+        info "模块 synology : 在 $SYNO_CERT_ROOT 下未找到与 $CERT_DOMAIN 域名匹配的本机证书"
+    elif [ "$_replaced" = "0" ]; then
+        info "模块 synology : 匹配到 $_matched 个本机证书目录,但本次无需覆盖"
+    fi
+    return 0
+}
+
+module_synology_final() {
+    if [ -n "$SYNO_CHANGE_FLAG" ] && [ -f "$SYNO_CHANGE_FLAG" ] && [ -s "$SYNO_CHANGE_FLAG" ]; then
+        if [ -n "$SYNO_RELOAD_CMD" ]; then
+            info "模块 synology : 执行群晖重载命令 -> $SYNO_RELOAD_CMD"
+            "${CUSTOM_CMD_SHELL:-bash}" -c "$SYNO_RELOAD_CMD"
+            if [ $? -ne 0 ]; then
+                error "模块 synology : 群晖重载命令执行失败"
+                rm -f "$SYNO_CHANGE_FLAG"
+                SYNO_CHANGE_FLAG=""
+                return 1
+            fi
+        else
+            info "模块 synology : 本机证书已覆盖,SYNO_RELOAD_CMD 为空,跳过重启服务"
+        fi
+    fi
+    if [ -n "$SYNO_CHANGE_FLAG" ]; then
+        rm -f "$SYNO_CHANGE_FLAG" 2>/dev/null || :
+        SYNO_CHANGE_FLAG=""
     fi
     return 0
 }

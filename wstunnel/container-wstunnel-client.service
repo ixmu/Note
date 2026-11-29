@@ -1,0 +1,55 @@
+# wstunnel 客户端 systemd unit · v11.1.0（与 container-wstunnel-server.service 成对）
+# 安装: install -Dm600 container-wstunnel-client.service ~/.config/systemd/user/（暗号在文件内，必须 600）
+# 自检: systemd-analyze --user verify ~/.config/systemd/user/container-wstunnel-client.service
+# ⚠ 两条暗号写死在 ExecStart：改密码需 daemon-reload + restart；多用户机器改用头文件方案（README §4.1）
+[Unit]
+Description=Podman container-wstunnel-client.service
+Documentation=man:podman-generate-systemd(1)
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=%t/containers
+StartLimitIntervalSec=0
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Restart=always
+RestartSec=5
+TimeoutStopSec=70
+# ⚠ -P 与凭据同在 argv；-P 优先于环境变量，勿与 -e 并存；前缀缺省会退回 v1 → 请求 400
+# ⚠ --network host：6 个本地端口是开放代理口，防火墙按源网段收紧（README §4.5）
+# ⚠ 结尾 URL 不带端口：443 由 nginx 终结 TLS；反代一律 wss://，不要 https://（README §3.8）
+ExecStart=/usr/bin/podman run \
+        --cidfile=%t/%n.ctr-id \
+        --cgroups=no-conmon \
+        --rm \
+        --sdnotify=conmon \
+        --replace \
+        -d \
+        --name wstunnel-client \
+        --label io.containers.autoupdate=registry \
+        --network host \
+        ghcr.io/erebe/wstunnel:latest /home/app/wstunnel client \
+        -P cdn-socket-stream \
+        --tls-verify-certificate \
+        --http-upgrade-credentials 'wstunnel:Wstunnel-2026' \
+        -L tcp://0.0.0.0:2223:gw.pyproxy.com:2222 \
+        -L tcp://0.0.0.0:10001:hk.rp.linkup.onl:10000 \
+        -L tcp://0.0.0.0:10000:43.134.70.211:9999 \
+        -L tcp://0.0.0.0:8101:proxy.momoproxy.com:8100 \
+        -L tcp://0.0.0.0:5002:us.rapidproxy.io:5001 \
+        -L tcp://0.0.0.0:55689:45.149.172.51:55688 \
+        wss://tunnel.example.com
+# 可选：自签/私有 CA 挂 -v /etc/wstunnel/ca.pem:/etc/ssl/certs/wstunnel-ca.pem:ro,z（改后 restart）
+# 可选：--websocket-ping-frequency 15s（空闲重连）/ --dns-resolver-prefer-ipv4 / --pull=never / mTLS 证书
+ExecStop=/usr/bin/podman stop \
+        --ignore -t 10 \
+        --cidfile=%t/%n.ctr-id
+ExecStopPost=/usr/bin/podman rm \
+        -f \
+        --ignore -t 10 \
+        --cidfile=%t/%n.ctr-id
+Type=notify
+NotifyAccess=all
+
+[Install]
+WantedBy=default.target

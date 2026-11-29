@@ -1,0 +1,29 @@
+# 最新版 openconnect (v9.21) 测试客户端容器
+# 基于 Debian bookworm-slim, 从 GitLab release tarball 编译安装
+# 内含 iperf3 / iproute2, 用于 ocserv 隧道性能与跨境体验测评
+FROM docker.io/debian:bookworm-slim
+
+ARG OC_VERSION=v9.21
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends \
+      build-essential ca-certificates curl pkg-config autoconf automake libtool \
+      libgnutls28-dev libxml2-dev zlib1g-dev \
+      iperf3 iproute2 iputils-ping procps net-tools vpnc-scripts && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    cd /tmp; \
+    curl -fsSL "https://gitlab.com/openconnect/openconnect/-/archive/${OC_VERSION}/openconnect-${OC_VERSION}.tar.gz" -o oc.tar.gz; \
+    tar xzf oc.tar.gz; \
+    cd /tmp/openconnect-*; \
+    ./autogen.sh; \
+    ./configure --prefix=/usr --disable-nls; \
+    make -j"$(nproc)"; \
+    make install; \
+    ldconfig; \
+    rm -rf /tmp/oc.tar.gz /tmp/openconnect-*; \
+    openconnect --version
+
+CMD ["/bin/bash"]

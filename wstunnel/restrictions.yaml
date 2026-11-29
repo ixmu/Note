@@ -1,24 +1,78 @@
-# wstunnel server restrictions (whitelist, hot-reloaded on change)
-# Nothing is allowed unless it matches a rule below.
+# wstunnel 服务端白名单（--restrict-config 指向本文件，落地 /etc/wstunnel/restrictions.yaml）
+# 基准 v11.1.0 · 默认全拒绝（400）；match 内 AND、allow 内 OR；port/protocol 必写，留空=放开
+# !PathPrefix 只比对 URI 首段（不含 /events）；改文件热加载；放行日志含 "Tunnel accepted due to matched restriction: <name>"
+# 双暗号：前缀 cdn-socket-stream + Basic base64（下行），缺一即拒；未声明 !ReverseTunnel ⇒ 禁止 -R
+# 按目标 host:port 判定，不按连接来源；来源 IP 收紧在 nginx 侧做。勿放开 host/cidr（SSRF 面）
 restrictions:
   - name: "auth-tunnels"
-    description: "Path prefix + Basic auth required; forward tunnels only to whitelisted ports"
+    description: "路径前缀 + Basic 双鉴权，仅放行 README 映射表中的 6 条目标"
     match:
-      - !PathPrefix "^my-secret-path$"
+      - !PathPrefix "^cdn-socket-stream$"
       - !Authorization "^[Bb]asic +d3N0dW5uZWw6V3N0dW5uZWwtMjAyNg==$"
     allow:
+      # 域名目标：只看 host 正则，cidr 为默认占位不参与判定
+      # 本地 2223 → gw.pyproxy.com:2222
       - !Tunnel
         protocol:
           - Tcp
           - Udp
         port:
-          - 2222
-          - 5001
-          - 8100
-          - 9999
-          - 10000
-          - 55688
-        host: "^.*$"
+          - "2222"
+        host: "^gw\\.pyproxy\\.com$"
         cidr:
-          - 0.0.0.0/0
-          - ::/0
+          - "0.0.0.0/0"
+          - "::/0"
+      # 本地 10001 → hk.rp.linkup.onl:10000
+      - !Tunnel
+        protocol:
+          - Tcp
+          - Udp
+        port:
+          - "10000"
+        host: "^hk\\.rp\\.linkup\\.onl$"
+        cidr:
+          - "0.0.0.0/0"
+          - "::/0"
+      # 本地 8101 → proxy.momoproxy.com:8100
+      - !Tunnel
+        protocol:
+          - Tcp
+          - Udp
+        port:
+          - "8100"
+        host: "^proxy\\.momoproxy\\.com$"
+        cidr:
+          - "0.0.0.0/0"
+          - "::/0"
+      # 本地 5002 → us.rapidproxy.io:5001
+      - !Tunnel
+        protocol:
+          - Tcp
+          - Udp
+        port:
+          - "5001"
+        host: "^us\\.rapidproxy\\.io$"
+        cidr:
+          - "0.0.0.0/0"
+          - "::/0"
+      # 字面 IP 目标：只看 cidr，host "^$" 为占位
+      # 本地 10000 → 43.134.70.211:9999
+      - !Tunnel
+        protocol:
+          - Tcp
+          - Udp
+        port:
+          - "9999"
+        host: "^$"
+        cidr:
+          - "43.134.70.211/32"
+      # 本地 55689 → 45.149.172.51:55688
+      - !Tunnel
+        protocol:
+          - Tcp
+          - Udp
+        port:
+          - "55688"
+        host: "^$"
+        cidr:
+          - "45.149.172.51/32"

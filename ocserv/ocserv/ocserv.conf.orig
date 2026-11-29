@@ -1,0 +1,103 @@
+# ocserv.conf — OpenConnect VPN Server 1.6.0
+# 校验: ocserv --test-config --config /etc/ocserv/ocserv.conf
+# 调试: bash debug.sh all   测评: bash perf-test.sh (详见 PERFORMANCE.md)
+# 安全底线: 不关认证、不降 cipher、不默认开压缩
+# 客户端: 需 openconnect v9.x / 现代 AnyConnect (DTLS-PSK + TLS1.3)
+
+default-domain = srv
+
+# 认证 (auth 与 enable-auth 是 OR: 证书可绕过密码; 不需要证书登录就注释掉 enable-auth)
+auth = "plain[passwd=/etc/ocserv/ocpasswd]"
+enable-auth = "certificate"
+
+# 监听
+tcp-port = 443
+udp-port = 443
+run-as-user = nobody
+run-as-group = daemon
+occtl-socket-file = /run/occtl.socket
+socket-file = /run/ocserv-socket
+pid-file = /run/ocserv.pid
+
+# 证书 (容器镜像默认名不同时, debug.sh 会自动建软链)
+server-cert = /etc/ocserv/server-cert.pem
+server-key = /etc/ocserv/server-key.pem
+dh-params = /etc/ocserv/server-dh.pem
+ca-cert = /etc/ocserv/server-ca.pem
+
+# 分组
+select-group-by-url = true
+default-select-group = Default
+auto-select-group = false
+config-per-user = /etc/ocserv/group/
+config-per-group = /etc/ocserv/group/
+cert-user-oid = 2.5.4.3
+cert-group-oid = 2.5.4.11
+
+# 会话 / 弱网优化
+sec-mod-scale = 1
+isolate-workers = false
+max-clients = 0
+max-same-clients = 0
+rate-limit-ms = 100
+server-stats-reset-time = 604800
+keepalive = 32400
+dpd = 30
+mobile-dpd = 120
+switch-to-tcp-timeout = 10
+try-mtu-discovery = true
+compression = false
+no-compress-limit = 512
+# TLS1.3 + AES-GCM (AES-NI) + ECDHE 前向保密; 禁用 SSL3/TLS1.0/1.1
+tls-priorities = "NORMAL:+VERS-TLS1.3:+VERS-TLS1.2:+AES-256-GCM:+ECDHE-RSA:%SERVER_PRECEDENCE:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1"
+auth-timeout = 60
+max-ban-score = 60
+ban-time = 300
+ban-reset-time = 1200
+cookie-timeout = 60
+persistent-cookies = true
+deny-roaming = false
+rekey-time = 86400
+rekey-method = ssl
+use-utmp = true
+use-occtl = true
+
+# 日志 (0=default 2=info 3=debug; --debug 命令行可覆盖)
+log-level = 2
+syslog-facility = local0
+
+# 隧道 (跨境链路 MTU 保守值 1340; output-buffer 填满高 RTT 的 BDP)
+net-priority = 6
+device = vpns
+predictable-ips = true
+ping-leases = false
+mtu = 1340
+output-buffer = 12
+
+# 地址池 / DNS (分流只下发必要 route, 勿写 route = 0.0.0.0/0 全隧道)
+ipv4-network = 192.168.144.0/24
+tunnel-all-dns = true
+dns = 192.168.144.1
+
+# 客户端兼容 (cisco compat 关闭以启用 DTLS-PSK; 旧 AnyConnect 需重估)
+cisco-client-compat = false
+dtls-psk = true
+dtls-legacy = false
+cisco-svc-client-compat = false
+client-bypass-protocol = false
+
+# HTTP 响应头
+custom-header = "X-My-Header: hi there"
+included-http-headers = Strict-Transport-Security: max-age=31536000 ; includeSubDomains
+included-http-headers = X-Frame-Options: deny
+included-http-headers = X-Content-Type-Options: nosniff
+included-http-headers = Content-Security-Policy: default-src 'none'
+included-http-headers = X-Permitted-Cross-Domain-Policies: none
+included-http-headers = Referrer-Policy: no-referrer
+included-http-headers = Clear-Site-Data: "cache","cookies","storage"
+included-http-headers = Cross-Origin-Embedder-Policy: require-corp
+included-http-headers = Cross-Origin-Opener-Policy: same-origin
+included-http-headers = Cross-Origin-Resource-Policy: same-origin
+included-http-headers = X-XSS-Protection: 0
+included-http-headers = Pragma: no-cache
+included-http-headers = Cache-control: no-store, no-cache
