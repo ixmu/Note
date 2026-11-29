@@ -81,6 +81,13 @@ sudo /usr/local/bin/dnsmgr-cert.sh -r 15
 | `CUSTOM_CMD_ON_CHANGE_ONLY` | `1` | 1=仅证书有更新时执行;0=每次下载后都执行 |
 | `CUSTOM_CMD_SHELL` | `bash` | 执行 `CUSTOM_CMD` / `RELOAD_CMD` / `NOTIFY_CMD` 的解释器 |
 | `RELOAD_CMD` | 空 | 模块 `reload`: 本轮有更新时执行一次的重载命令 |
+| `SYNO_CERT_ROOT` | `/usr/syno/etc/certificate` | 模块 `synology`: 群晖证书根目录 |
+| `SYNO_CERT_NAME` | `cert.pem` | 模块 `synology`: 群晖证书文件名 |
+| `SYNO_KEY_NAME` | `privkey.pem` | 模块 `synology`: 群晖私钥文件名 |
+| `SYNO_REPLACE_DAYS` | `0` | 模块 `synology`: 0=域名匹配就覆盖; >0=本机证书剩余不足该天数才覆盖 |
+| `SYNO_SKIP_TEMPLATE` | `1` | 模块 `synology`: 1=跳过 `_template` 目录 |
+| `SYNO_FULLCHAIN_SYNC` | `1` | 模块 `synology`: 1=`fullchain.pem` 为普通文件时同步覆盖 |
+| `SYNO_RELOAD_CMD` | 空 | 模块 `synology`: 覆盖后统一执行的群晖重载命令 |
 | `NOTIFY_CMD` | 空 | 模块 `notify`: 临期告警命令(告警文本走 stdin) |
 
 > 命令类配置(`CUSTOM_CMD`/`RELOAD_CMD`/`NOTIFY_CMD`)建议用**单引号直接赋值**,命令里的 `$CERT_FILE`
@@ -144,7 +151,7 @@ sudo /usr/local/bin/dnsmgr-cert.sh -r 15
 ## 五、模块化机制(核心设计)
 
 一个「模块」= 一组按约定命名的函数 **`module_<模块名>_<阶段>()`**;模块名可以含下划线(如 `custom_cmd`)。
-脚本自带 `custom_cmd` / `reload` / `notify` 三个模块,启用哪些、按什么顺序执行完全由配置区 `MODULES` 决定;
+脚本自带 `custom_cmd` / `reload` / `synology` / `notify` 四个模块,启用哪些、按什么顺序执行完全由配置区 `MODULES` 决定;
 要加自己的动作,就在脚本里另写一组 `module_<模块名>_<阶段>()` 函数并把模块名加进 `MODULES`。
 未启用的模块函数即使定义存在也不会被调用。
 **`post_download` / `on_change` / `final` 一律在证书下载完成并通过校验之后才触发**,模块里可以放心部署文件、
@@ -206,7 +213,34 @@ RELOAD_CMD='nginx -t && systemctl reload nginx'
 与 `custom_cmd` 的区别: `reload` 一轮只跑一次(用临时标记文件判断「本轮是否有更新」),多域名场景更高效;
 `custom_cmd` 是每个订单各执行一次。
 
-**3) `notify`(内置,阶段 `post_download`)—— 剩余有效期不足 `WARN_DAYS` 天时告警(默认未启用)**
+**3) `synology`(内置,阶段 `init` / `post_download` / `final`)—— 群晖本机证书覆盖**
+
+适合把脚本直接放在群晖上跑: dnsmgr 证书下载、校验通过后,自动在群晖本机证书目录里按域名匹配,
+覆盖对应的 `cert.pem` / `privkey.pem`。只替换本机已有证书,不会新建证书条目,也不会改 `_template` 模板。
+
+```bash
+MODULES="synology"
+SYNO_CERT_ROOT="/usr/syno/etc/certificate"      # DSM 7 默认值
+SYNO_CERT_NAME="cert.pem"
+SYNO_KEY_NAME="privkey.pem"
+SYNO_REPLACE_DAYS=0                              # 0=只要域名匹配就覆盖; >0=本机证书剩余不足 N 天才覆盖
+SYNO_SKIP_TEMPLATE=1                             # 1=跳过 /_template/
+SYNO_FULLCHAIN_SYNC=1                            # 1=fullchain.pem 是普通文件时同步覆盖
+SYNO_RELOAD_CMD='/usr/syno/bin/synosystemctl restart nginx'   # 覆盖后统一执行,留空则不重启
+```
+
+定时任务示例:
+
+```bash
+30 3 * * * /usr/local/bin/dnsmgr-cert.sh -r 15 -m 'synology' >> /var/log/dnsmgr-cert.log 2>&1
+```
+
+说明:
+- 匹配方式是读取本机 `cert.pem` 的 SAN/CN,与下载证书的域名求交集; 匹配到才覆盖,未匹配只提示,不影响退出码。
+- `SYNO_RELOAD_CMD` 按实际服务填,例如 nginx、Plex、Note Station 等对应的服务重载命令。
+- 若同时启用 `reload` 模块,注意不要让 `RELOAD_CMD` 和 `SYNO_RELOAD_CMD` 重复重启同一服务。
+
+**4) `notify`(内置,阶段 `post_download`)—— 剩余有效期不足 `WARN_DAYS` 天时告警(默认未启用)**
 
 ```bash
 MODULES="custom_cmd reload notify"
