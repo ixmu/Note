@@ -198,20 +198,11 @@ plugins:
       response_selection: prefer_positive
       upstreams:
         - tag: "alidns_doh"
-<<<<<<< Updated upstream
-          # 阿里公共 DNS 自定义 DoH 接入点（境内视角），已实测 h2 ALPN 与 RFC8484 GET ?dns=
-          addr: "https://27392-83x0sdjb1pr64hnc.alidns.com/dns-query"
+          # 阿里云 AliDNS 公共 DoH（境内视角），已实测 h2 ALPN 与 RFC8484 GET ?dns=
+          # 备用自定义接入点：https://27392-83x0sdjb1pr64hnc.alidns.com/dns-query（同 dial_addr）
+          addr: "https://dns.alidns.com/dns-query"
           # 钉死 anycast IP 后不依赖本机解析，避免启动环路；Host/SNI/证书校验仍用 addr 里的域名
           # dial_addr 与 bootstrap 互斥，同时配置时 bootstrap 会被忽略
-=======
-          # 阿里公共 DNS 自定义 DoH 接入点（境内视角）。已实测支持 RFC8484 GET ?dns=
-          # wireformat 与 h2 ALPN，oxidns 的 DoH 上游两者都需要。
-          addr: "https://223.5.5.5/dns-query"
-          # 该域名固定解析到 AliDNS anycast（223.5.5.5 / 223.6.6.6，TTL 1200），
-          # 钉死拨号 IP 后不再依赖本机解析，避免启动环路；
-          # Host/SNI/证书校验仍然使用 addr 里的域名。
-          # dial_addr 与 bootstrap 互斥，同时配置时 bootstrap 会被忽略，所以这里不写 bootstrap。
->>>>>>> Stashed changes
           dial_addr: "223.5.5.5"
           # 放宽空闲保活并把连接池下限抬到 1，避免冷连接重做 TLS 握手
           timeout: 5s
@@ -219,21 +210,15 @@ plugins:
           min_conns: 1
 
         - tag: "dohpub_doh"
-          # DNSPod 公共 DoH，与 AliDNS 分属不同机房/厂商，避免同源故障。
-<<<<<<< Updated upstream
+          # DNSPod 公共 DoH，与 AliDNS 分属不同机房/厂商，避免同源故障
           addr: "https://doh.pub/dns-query"
-          # A 记录轮转且 TTL 仅 15s 左右，用 bootstrap 会反复重建连接池，因此钉一个稳定 anycast IP
-=======
-          addr: "https://1.12.12.12/dns-query"
-          # doh.pub 的 A 记录在 1.12.12.12 / 120.53.53.53 之间轮转且 TTL 只有 15s 左右，
-          # 用 bootstrap 会在每次重解析后重建连接池（同 pdns.ixnic.net 的处理方式），
-          # 因此直接钉一个稳定 anycast IP。
->>>>>>> Stashed changes
+          # A 记录在 1.12.12.12 / 120.53.53.53 间轮转且 TTL 仅 15s 左右，用 bootstrap
+          # 会反复重建连接池，因此钉一个稳定 anycast IP
           dial_addr: "1.12.12.12"
           timeout: 5s
           idle_timeout: 300
           min_conns: 1
-      # dial_addr 的软肋：服务方换 IP 后钉死的地址会让整条上游静默失效（见 cloudflare_doh）
+      # dial_addr 的软肋：服务方换 IP 后钉死的地址会让整条上游静默失效，改前先 probe 验证目标 IP
       # 两条都失败时 forward 返回 Err：未知域名分支由 fallback_direct_proxy 兜底到境外；
       # geosite:cn 分支（pipe_direct）没有兜底，会直接 SERVFAIL
 
@@ -245,37 +230,20 @@ plugins:
       response_selection: prefer_positive
       upstreams:
         - tag: "cloudflare_doh"
-          addr: "https://1.1.1.1/dns-query"
-          bootstrap: "223.5.5.5:53"
-          bootstrap_version: 4
-          # 冷连接要重做 TLS 握手，5s 超时贴着握手+查询尾部（线上 "DNS query timeout after 5s" 即此因）
+          # Cloudflare 公共 DoH，证书签给 cloudflare-dns.com，不能直接写裸 IP
+          addr: "https://cloudflare-dns.com/dns-query"
+          # 境外域名交给境内 bootstrap 解析可能被污染，因此钉官方 anycast IP（1.1.1.1/1.0.0.1 长期稳定）
+          dial_addr: "1.1.1.1"
+          # 冷连接要重做 TLS 握手，超时需留出握手余量（线上 "DNS query timeout after 5s" 即此因，故放宽到 8s）
           # enable_pipeline 只作用于 TCP/DoT，配在 DoH 上是空操作
           timeout: 8s
           idle_timeout: 300
           min_conns: 1
 
-<<<<<<< Updated upstream
-        - tag: "cloudflare_doh"
-          addr: "https://pdns.ixnic.net/dns-query"
-          # A 记录 TTL 仅 30~60s 且常换地址段，重解析后连接池重建、TLS 握手重做，延迟随之抖动
-          # 2026-12-05 实测原 162.159.36.5/.36.20 已不再承载该服务，钉死 dial_addr 会整条失效，
-          # 因此这条只能用 bootstrap，连接池重建开销由 timeout 8s 兜住
-=======
         - tag: "google_doh"
-          addr: "https://8.8.8.8/dns-query"
-          # 该域名 A 记录 TTL 只有 30~60 秒且经常换地址段，用 bootstrap 会在每次
-          # 重解析后重建连接池（线上日志："Upstream IP address changed, refreshing
-          # connection pool"），每重建一次就要重做一次 TLS 握手，延迟随之抖动。
-          # 但这里仍然只能用 bootstrap：2026-12-05 实测该域名的 A 记录已经变成
-          # 43.174.246.64 / 43.174.247.64（h2 ALPN 正常，DoH GET ?dns= 返回 200
-          # application/dns-message），原先注释里的 162.159.36.5 / .36.20 已经不再
-          # 承载该服务（直接 TLS 握手会收到 fatal alert: HandshakeFailure），
-          # 说明"钉死 dial_addr"在这条上游上会随服务方换 IP 而整条失效，
-          # 所以不写 dial_addr；连接池重建的开销由 timeout 8s 兜住。
-          # 想改成 dial_addr 之前，先用 `oxidns probe upstream` 或 curl 验证目标 IP。
->>>>>>> Stashed changes
-          bootstrap: "223.5.5.5:53"
-          bootstrap_version: 4
+          # Google Public DNS DoH，证书签给 dns.google
+          addr: "https://dns.google/dns-query"
+          dial_addr: "8.8.8.8"
           timeout: 8s
           idle_timeout: 300
           min_conns: 1

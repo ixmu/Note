@@ -5,7 +5,9 @@ OxiDNS 1.7.x 的生产配置：境内 DoH + 境外 DoH 双上游、geosite/geoip
 
 - 配置文件：[`config.yaml`](config.yaml)（路径以 `/etc/oxidns` 为基准，面向 Linux / 容器部署）
 - 规则清单：`rules/hosts.txt`、`rules/cegn_cn.txt`（手工维护，入库）
-- 规则数据：`rules/geosite.dat`、`rules/geoip.dat`（由 `download` 插件生成，已在 `.gitignore` 中排除）
+- 规则数据：`rules/geosite.dat`、`rules/geoip.dat`（28MB 级，由 `download` 插件在部署机上下载，
+  已用 `.gitignore` 排除、不入库。注意 `startup_if_missing: true` 只在文件**缺失**时下载，
+  存在但为 0 字节的占位文件不会被刷新，也不会报错——部署机上直接删掉空文件让插件拉取）
 
 ---
 
@@ -15,9 +17,9 @@ OxiDNS 1.7.x 的生产配置：境内 DoH + 境外 DoH 双上游、geosite/geoip
 | --- | --- | --- | --- |
 | 客户端不在内网段 | 直接 `REFUSED`(5) | — | `seq_main` 第 1 条 |
 | 命中 `hosts.txt` | 本地应答，TTL 固定 10s | — | `local_hosts`（`short_circuit`） |
-| `cegn_cn.txt` 后缀命中 | 只走校园 DNS，不测速 | `udp://59.215.244.10:53`、`udp://59.215.244.11:53` | `pipe_cegn` |
+| `cegn_cn.txt` 后缀命中 | 只走固定明文上游，不测速 | `udp://1.2.4.8:53`、`udp://210.2.4.8:53`（CNNIC） | `pipe_cegn` |
 | `geosite:cn` | 境内 DoH 双发，保留 A/AAAA | `alidns_doh`、`dohpub_doh` | `pipe_direct` |
-| `geolocation-!cn` / `geosite:gfw` | 境外 DoH 双发 + AAAA 抑制 | `vpc_doh`、`cloudflare_doh` | `pipe_proxy` |
+| `geolocation-!cn` / `geosite:gfw` | 境外 DoH 双发 + AAAA 抑制 | `cloudflare_doh`、`google_doh` | `pipe_proxy` |
 | 其他域名（A/AAAA） | 先境内探测，答案含 CN IP 才采纳，否则换境外 | 境内 →（800ms 阈值）→ 境外 | `pipe_fallback_probe` |
 | 其他域名的非 A/AAAA（TXT/SRV/HTTPS…） | 走境内 DoH | `upstream_direct` | `seq_main` 末条 `goto pipe_direct` |
 | proxy 域名的任意 QTYPE | 仍走境外（proxy 规则不限 QTYPE） | `upstream_proxy` | `pipe_proxy` |
@@ -29,16 +31,22 @@ OxiDNS 1.7.x 的生产配置：境内 DoH + 境外 DoH 双上游、geosite/geoip
 
 | tag | 地址 | 域名解析方式 | timeout | 连接池 |
 | --- | --- | --- | --- | --- |
-| `alidns_doh` | `https://27392-83x0sdjb1pr64hnc.alidns.com/dns-query` | `dial_addr: 223.5.5.5` | 5s | `idle_timeout 300` / `min_conns 1` |
-| `dohpub_doh` | `https://doh.pub/dns-query` | `dial_addr: 1.12.12.12` | 5s | `idle_timeout 300` / `min_conns 1` |
-| `vpc_doh` | `https://sdns.ixnic.net/secure` | `bootstrap: 223.5.5.5:53`（v4） | 8s | `idle_timeout 300` / `min_conns 1` |
-| `cloudflare_doh` | `https://pdns.ixnic.net/dns-query` | `bootstrap: 223.5.5.5:53`（v4） | 8s | `idle_timeout 300` / `min_conns 1` |
-| `cegn_dns_1/2` | `udp://59.215.244.10:53` / `.11:53` | 已是 IP，无需解析 | 2s | UDP 无连接池 |
+| `alidns_doh` | `https://dns.alidns.com/dns-query`（阿里云 AliDNS） | `dial_addr: 223.5.5.5` | 5s | `idle_timeout 300` / `min_conns 1` |
+| `dohpub_doh` | `https://doh.pub/dns-query`（DNSPod） | `dial_addr: 1.12.12.12` | 5s | `idle_timeout 300` / `min_conns 1` |
+| `cloudflare_doh` | `https://cloudflare-dns.com/dns-query` | `dial_addr: 1.1.1.1` | 8s | `idle_timeout 300` / `min_conns 1` |
+| `google_doh` | `https://dns.google/dns-query` | `dial_addr: 8.8.8.8` | 8s | `idle_timeout 300` / `min_conns 1` |
+| `cnnic_dns_1/2` | `udp://1.2.4.8:53` / `udp://210.2.4.8:53`（CNNIC） | 已是 IP，无需解析 | 2s | UDP 无连接池 |
 
-境内组用 DoH 的原因：UDP 53 在部分运营商链路上会被劫持或降级，明文查询也拿不到真实视图。
-阿里（223.5.5.5）与 DNSPod（1.12.12.12）分属不同机房/厂商，避免同源故障。
+四条 DoH 上游一律写域名、不写裸 IP：证书签给域名（`dns.alidns.com`、`doh.pub`、
+`cloudflare-dns.com`、`dns.google`），用 IP 做 `addr` 会撞上 SNI/证书名不匹配，且 oxidns 没有关闭证书校验的开关。IP 只出现在 `dial_addr` 里，用来避免"解析上游域名要依赖本机 DNS"
+的启动环路。境内组用 DoH 的原因：UDP 53 在部分运营商链路上会被劫持或降级，明文查询也拿不到真实视图。
+阿里与 DNSPod、Cloudflare 与 Google 各分属不同厂商，避免同源故障。
 
 **2026-12-05 `oxidns probe upstream` 实测（本机出口）**
+
+> 下表是**换上游之前**的旧端点数据：境内 alidns 走自定义接入点、境外两条走自建反代
+> （`sdns.ixnic.net` / `pdns.ixnic.net`）。换成官方域名后需重跑
+> `oxidns probe upstream <ADDR> --dial-addr <IP> --json` 再更新本表，不要直接引用旧延迟。
 
 | 上游 | 串行基线 | 16 并发 ×2 轮 | 结论 |
 | --- | --- | --- | --- |
@@ -120,12 +128,15 @@ $CURL http://127.0.0.1/api/metrics | grep -E 'forward_|fallback_|cache_|ip_selec
    完整正响应先到先返回；NXDOMAIN/NODATA/SERVFAIL 会等两条都结束（最坏接近 `timeout`）。
    实测不存在的域名约 1.5s。想压低负响应延迟可改 `balanced`（负响应只等 100ms 宽限窗），
    代价是偶发采到境内假阴性。
-2. `dial_addr` 与 `bootstrap` 互斥（同时配置时 `bootstrap` 被忽略）。`dial_addr` 的代价是服务方换 IP
-   后整条上游静默失效：`cloudflare_doh` 就是 2026-12-05 实测到的案例——`pdns.ixnic.net` 已从
-   162.159.36.x 迁到 43.174.246.64 / 43.174.247.64（TTL 约 35s），钉死旧 IP 会收到
-   TLS `fatal alert: HandshakeFailure` 并产生 `Failed to prefill PipelinePool` 告警。
-   `doh.pub` 的 A 记录在 1.12.12.12 / 120.53.53.53 间轮转且 TTL 只有 15s 左右，为避免连接池反复重建才钉 IP。
-   换 `dial_addr` 前先用 `oxidns probe upstream <ADDR> --dial-addr <IP>` 验证。
+2. `dial_addr` 与 `bootstrap` 互斥（同时配置时 `bootstrap` 被忽略），本配置四条 DoH 全部用
+   `dial_addr` 钉各自官方 anycast（223.5.5.5、1.12.12.12、1.1.1.1、8.8.8.8，长期稳定）。
+   境外两条刻意不写 `bootstrap`：境外域名交给境内 resolver 解析有污染风险，且 `doh.pub` 一类
+   A 记录 TTL 只有 15s 左右、经常换地址段，用 `bootstrap` 会反复触发
+   `Upstream IP address changed, refreshing connection pool` 并重建 H2 连接池（握手重做、延迟抖动）。
+   `dial_addr` 的代价是服务方换 IP 后整条上游静默失效：2026-12-05 就在自建反代域名
+   `pdns.ixnic.net` 上实测到过——它已从 162.159.36.x 迁到 43.174.246.64 / 43.174.247.64（TTL 约 35s），
+   钉死旧 IP 会收到 TLS `fatal alert: HandshakeFailure` 并产生 `Failed to prefill PipelinePool` 告警。
+   钉 IP 前先用 `oxidns probe upstream <ADDR> --dial-addr <IP>` 验证。
 3. `min_conns: 1` 确实对 DoH 生效（启动即预填 H2 连接，失败时会看到
    `Failed to prefill PipelinePool`）。带 `bootstrap` 的上游启动日志里那条
    `Creating ReusePool ... min_size=0 max_size=1` 只是 bootstrap 占位池，首次解析出 IP 后会换成
@@ -171,6 +182,14 @@ $CURL http://127.0.0.1/api/metrics | grep -E 'forward_|fallback_|cache_|ip_selec
   - 境内组改用 DoH：`https://27392-83x0sdjb1pr64hnc.alidns.com/dns-query`（`dial_addr 223.5.5.5`）
     与 `https://doh.pub/dns-query`（`dial_addr 1.12.12.12`），替代原明文 UDP 上游。
   - `cloudflare_doh` 由 `dial_addr` 回退为 `bootstrap` + `bootstrap_version: 4`（实测服务 IP 已迁移）。
+  - 精简 `config.yaml` 注释：删除分隔横幅、默认值清单与实测流水账（148 -> 57 行），只保留部署踩坑要点。
+  - **上游全部改为各家官方 DoH 域名**：`dns.alidns.com`（阿里）、`doh.pub`（DNSPod）、
+    `cloudflare-dns.com`（Cloudflare）、`dns.google`（Google）；自建反代 `sdns.ixnic.net` /
+    `pdns.ixnic.net` 与 AliDNS 自定义接入点下线（后者留作注释备查），`vpc_doh` 更名为 `cloudflare_doh`、
+    原 `cloudflare_doh` 位置改为 `google_doh`。四条统一 `dial_addr`，不再使用 `bootstrap`。
+  - 校园组上游换成 CNNIC 明文 UDP（`cnnic_dns_1/2` = `1.2.4.8` / `210.2.4.8`），取代 `59.215.244.10/11`。
+  - 规则数据不再入库：`geosite.dat` / `geoip.dat` 从版本控制移除并由新增的 `oxidns/.gitignore`
+    排除（含 `logs/`、`cache/`、`webui/`、`*.tmp`），仓库体积回落、也不再产生 28MB 级 diff。
   - `ip_selector` 上移到 `cache` 之前并加 QTYPE/cegn/`has_resp` 守卫；未知域名分支由裸 sequence 改为
     `fallback_direct_proxy`（`threshold 800`）。
   - 新增 `.gitignore`（排除 28MB 规则数据、日志、dump、webui、升级缓存）与本 README；
