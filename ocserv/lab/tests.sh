@@ -48,7 +48,7 @@ start_srv() {
 }
 srv_ip() { podman inspect audit-srv --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'; }
 pin() {
-  openssl x509 -in "$ETC/server-cert.pem" -pubkey -noout \
+  openssl x509 -in "$ETC/server.crt.pem" -pubkey -noout \
     | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64 -w0
 }
 login() {
@@ -86,7 +86,7 @@ gen_client_cert() {
     'extendedKeyUsage=clientAuth' > "$LOGD/client.ext"
   openssl req -newkey rsa:2048 -nodes -keyout "$LOGD/client.key.pem" \
     -out "$LOGD/client.csr" -subj "/CN=Route/O=Route/OU=Route" >/dev/null 2>&1
-  openssl x509 -req -in "$LOGD/client.csr" -CA "$ETC/server-ca.pem" \
+  openssl x509 -req -in "$LOGD/client.csr" -CA "$ETC/ca.crt.pem" \
     -CAkey "$ETC/ca.key.pem" -CAcreateserial -out "$LOGD/client.crt.pem" \
     -days 30 -extfile "$LOGD/client.ext" >/dev/null 2>&1
 }

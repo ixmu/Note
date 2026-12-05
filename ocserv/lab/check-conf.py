@@ -84,8 +84,8 @@ REPEATABLE = {
 # Under the install prefix these are created by ctl.sh / template/client.sh
 # rather than shipped, so their absence is not an error.
 GENERATED = {
-    "ocpasswd", "server-ca.pem", "server-cert.pem", "server-key.pem",
-    "server-dh.pem", "server-ca-key.pem", "crl.pem", "ocsp.der",
+    "ocpasswd", "ca.crt.pem", "server.crt.pem", "server.key.pem",
+    "server.dh.pem", "ca.key.pem", "crl.pem", "ocsp.der",
 }
 PATH_OPTS = {
     "config-per-user", "config-per-group", "default-user-config",

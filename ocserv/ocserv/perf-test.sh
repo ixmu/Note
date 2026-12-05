@@ -48,23 +48,20 @@ function prep_certs() {
   mkdir -p "$ETC/config-per-group" "$ETC/config-per-user" "$RUN"
   cp -rf "$HERE/config-per-group"/. "$ETC/config-per-group/" 2>/dev/null
   cd "$ETC" || return 1
-  [ -f server-ca.pem ] || openssl req -x509 -sha256 -newkey ec \
+  [ -f ca.crt.pem ] || openssl req -x509 -sha256 -newkey ec \
     -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
     -subj "/CN=ocserv.perf CA" -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -keyout ca.key.pem -out server-ca.pem >/dev/null 2>&1
-  [ -f server-cert.pem ] || {
+    -keyout ca.key.pem -out ca.crt.pem >/dev/null 2>&1
+  [ -f server.crt.pem ] || {
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-      -subj "/CN=ocserv.perf" -keyout server-key.pem -out server.csr >/dev/null 2>&1
-    openssl x509 -req -in server.csr -CA server-ca.pem -CAkey ca.key.pem \
+      -subj "/CN=ocserv.perf" -keyout server.key.pem -out server.csr >/dev/null 2>&1
+    openssl x509 -req -in server.csr -CA ca.crt.pem -CAkey ca.key.pem \
       -CAcreateserial -days 3650 -sha256 \
       -extfile <(printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n') \
-      -out server-cert.pem >/dev/null 2>&1
+      -out server.crt.pem >/dev/null 2>&1
   }
-  [ -f server-dh.pem ] || openssl dhparam -out server-dh.pem 1024 >/dev/null 2>&1
-  ln -sf server-cert.pem server.crt.pem
-  ln -sf server-key.pem server.key.pem
-  ln -sf server-ca.pem ca.crt.pem
+  [ -f server.dh.pem ] || openssl dhparam -out server.dh.pem 1024 >/dev/null 2>&1
   printf '%s:Default:%s\n' "$USER" "$(openssl passwd -6 "$PASS")" > "$ETC/ocpasswd"
   chmod -R 777 "$WORK"
 }
@@ -133,7 +130,7 @@ function start_infra() {
 }
 
 function get_pin() {
-  openssl x509 -in "$ETC/server-cert.pem" -pubkey -noout | \
+  openssl x509 -in "$ETC/server.crt.pem" -pubkey -noout | \
     openssl pkey -pubin -outform der 2>/dev/null | \
     openssl dgst -sha256 -binary | base64 -w0 | sed 's/^/pin-sha256:/'
 }

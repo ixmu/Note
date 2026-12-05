@@ -13,7 +13,7 @@
 #   - 客户端镜像: ocserv-openconnect-perf:v9.21 (最新版 openconnect v9.21, 见 Dockerfile.openconnect-perf)
 #   - 服务端 --debug 3 / --log-stderr 便于观察握手、认证、DTLS 全过程
 #   - 客户端使用 --servercert pin-sha256:... (新版 openconnect 已移除 --no-cert-check)
-#   - 配置里的证书名 server-cert.pem 等与镜像默认不同, 脚本会自动建软链
+#   - 证书统一用 . 分隔命名 (server.crt.pem / server.key.pem / ca.crt.pem / server.dh.pem)
 
 set -u
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -39,25 +39,21 @@ function prepare() {
   cd "$ETC" || return 1
   # 证书: 若不存在则生成自签证书 (按配置里的文件名)
   # CA 证书 (basicConstraints=CA:TRUE)
-  [ -f server-ca.pem ] || openssl req -x509 -sha256 -newkey ec \
+  [ -f ca.crt.pem ] || openssl req -x509 -sha256 -newkey ec \
     -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
     -subj "/CN=ocserv.debug CA" -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -keyout ca.key.pem -out server-ca.pem >/dev/null 2>&1
+    -keyout ca.key.pem -out ca.crt.pem >/dev/null 2>&1
   # 服务端证书 (由 CA 签发)
-  [ -f server-cert.pem ] || { \
+  [ -f server.crt.pem ] || { \
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-      -subj "/CN=ocserv.debug" -keyout server-key.pem -out server.csr >/dev/null 2>&1
-    openssl x509 -req -in server.csr -CA server-ca.pem -CAkey ca.key.pem \
+      -subj "/CN=ocserv.debug" -keyout server.key.pem -out server.csr >/dev/null 2>&1
+    openssl x509 -req -in server.csr -CA ca.crt.pem -CAkey ca.key.pem \
       -CAcreateserial -days 3650 -sha256 \
       -extfile <(printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n') \
-      -out server-cert.pem >/dev/null 2>&1
+      -out server.crt.pem >/dev/null 2>&1
   }
-  [ -f server-dh.pem ] || openssl dhparam -out server-dh.pem 1024 >/dev/null 2>&1
-  # 镜像 run.sh 默认证书名 -> 软链, 避免重复生成
-  ln -sf server-cert.pem server.crt.pem
-  ln -sf server-key.pem server.key.pem
-  ln -sf server-ca.pem ca.crt.pem
+  [ -f server.dh.pem ] || openssl dhparam -out server.dh.pem 1024 >/dev/null 2>&1
 
   # 测试账号: Default 组, 密码 testpass (可用环境变量覆盖)
   printf '%s:Default:%s\n' "$USER" "$(openssl passwd -6 "$PASS")" > "$ETC/ocpasswd"
@@ -74,7 +70,7 @@ function get_server_ip() {
 }
 
 function get_pin() {
-  openssl x509 -in "$ETC/server-cert.pem" -pubkey -noout | \
+  openssl x509 -in "$ETC/server.crt.pem" -pubkey -noout | \
     openssl pkey -pubin -outform der 2>/dev/null | \
     openssl dgst -sha256 -binary | base64 -w0 | sed 's/^/pin-sha256:/'
 }

@@ -20,22 +20,22 @@ cp "$SRC/ocserv.conf.orig" "$ETC/ocserv.conf.orig"
 cp -a "$SRC/config-per-group/." "$ETC/config-per-group/"
 cp "$SRC/config-per-user/README" "$ETC/config-per-user/README"
 
-if [ ! -s "$ETC/server-ca.pem" ]; then
+if [ ! -s "$ETC/ca.crt.pem" ]; then
   openssl ecparam -genkey -name prime256v1 -noout -out "$ETC/ca.key.pem"
   openssl req -x509 -new -key "$ETC/ca.key.pem" -sha256 -days 3650 \
-    -subj "/CN=ocserv audit CA" -out "$ETC/server-ca.pem"
+    -subj "/CN=ocserv audit CA" -out "$ETC/ca.crt.pem"
 fi
-if [ ! -s "$ETC/server-cert.pem" ]; then
-  openssl ecparam -genkey -name prime256v1 -noout -out "$ETC/server-key.pem"
-  openssl req -new -key "$ETC/server-key.pem" -subj "/CN=ocserv.lab" -out "$WORK/server.csr"
+if [ ! -s "$ETC/server.crt.pem" ]; then
+  openssl ecparam -genkey -name prime256v1 -noout -out "$ETC/server.key.pem"
+  openssl req -new -key "$ETC/server.key.pem" -subj "/CN=ocserv.lab" -out "$WORK/server.csr"
   printf '%s\n' 'basicConstraints=CA:FALSE' 'keyUsage=digitalSignature,keyEncipherment' \
     'extendedKeyUsage=serverAuth' > "$WORK/server.ext"
-  openssl x509 -req -in "$WORK/server.csr" -CA "$ETC/server-ca.pem" \
+  openssl x509 -req -in "$WORK/server.csr" -CA "$ETC/ca.crt.pem" \
     -CAkey "$ETC/ca.key.pem" -CAcreateserial -days 3650 -sha256 \
-    -extfile "$WORK/server.ext" -out "$ETC/server-cert.pem"
+    -extfile "$WORK/server.ext" -out "$ETC/server.crt.pem"
 fi
-if [ ! -s "$ETC/server-dh.pem" ]; then
-  openssl dhparam -out "$ETC/server-dh.pem" 2048 >/dev/null 2>&1
+if [ ! -s "$ETC/server.dh.pem" ]; then
+  openssl dhparam -out "$ETC/server.dh.pem" 2048 >/dev/null 2>&1
 fi
 
 : > "$ETC/ocpasswd"
