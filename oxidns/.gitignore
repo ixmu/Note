@@ -1,0 +1,24 @@
+# 规则数据由 download 插件在启动/定时任务里下载生成（geosite.dat + geoip.dat 约 28MB），不入库
+rules/geosite.dat
+rules/geoip.dat
+
+# 手工维护的规则清单需要跟踪，不要被上面的通配误伤
+# rules/hosts.txt
+# rules/cegn_cn.txt
+
+# 运行期产物：cache dump（dump_file）、日志（log.file）
+cache/
+logs/
+*.dump
+
+# WebUI 静态资源从 release 包解压或 oxidns upgrade apply --webui-dir 安装，不入库
+webui/
+
+# oxidns upgrade 的下载缓存与二进制备份（默认相对工作目录）
+upgrade-cache/
+upgrade-backups/
+
+# 编辑器 / 系统噪声
+.DS_Store
+*.swp
+*.tmp

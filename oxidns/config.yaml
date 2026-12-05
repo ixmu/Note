@@ -1,0 +1,454 @@
+# OxiDNS 1.7.x（需 standard/full bundle：geosite/geoip provider 与 ip_selector 不在 minimal 中）
+# 部署为容器/Linux，所有文件路径以 /etc/oxidns 为基准；改动后请先执行
+#   oxidns check -c /etc/oxidns/config.yaml -d /etc/oxidns
+# 分流决策表、上游清单与实测数据、部署/排障步骤见 README.md（同目录）。
+# 校验通过再重启服务。
+
+api:
+  http:
+    # ":port" 形式会绑成双栈 [::]:port（所有网卡）。这台只做内网 DNS 时可以接受，
+    # 机器直接暴露在公网时请改成 "127.0.0.1:80"，或补 api.http.ssl 换成 HTTPS。
+    listen: ":80"
+    auth:
+      type: basic
+      # 内网使用，凭据直接内联；改口令时请保留引号：纯数字 / true / false / null 形态
+      # 不加引号会被 YAML 恢复成非字符串，整段 api.http 反序列化失败（容器那次报错即此因）
+      # 换成环境变量（password: "${OXIDNS_API_PASSWORD:-password}"）有同一个坑：整段标量
+      # 恰好等于一个占位符时，展开结果会按 YAML 1.2 再做一次类型恢复。2026-12-05 用
+      # oxidns check 实测：口令为 12345 或 true 时报
+      # "failed to deserialize config ... data did not match any variant of untagged enum
+      # ApiHttpConfig"，带字母的 passw0rd 才通过。因此这里维持明文写法；要用环境变量，
+      # 就保证口令至少含一个字母。
+      username: "admin"
+      password: "password"
+    webui:
+      # 相对路径以 -d/--working-dir 为基准：-d /etc/oxidns 时 WebUI 根目录是 /etc/oxidns/webui。
+      # 目录不存在只影响 / 页面，管理 API（/api/*）照常可用；
+      # WebUI 静态文件从 release 包里的 webui/ 解压，或用
+      # oxidns upgrade apply -c ... -d ... --webui-dir /etc/oxidns/webui 安装（--skip-webui 跳过）。
+      root: "./webui"
+
+log:
+  level: info
+  file: "/etc/oxidns/logs/oxidns.log"
+  rotation:
+    type: daily
+    max_files: 3
+
+plugins:
+  # --------------------------------------------------------------------------
+  # 规则下载与热重载
+  # --------------------------------------------------------------------------
+
+  - tag: task_rule_download
+    type: download
+    args:
+      timeout: 60s
+      startup_if_missing: true
+      downloads:
+        - url: "https://ghub.ixnic.net/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+          dir: "/etc/oxidns/rules"
+          filename: "geosite.dat"
+
+        - url: "https://ghub.ixnic.net/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
+          dir: "/etc/oxidns/rules"
+          filename: "geoip.dat"
+
+  - tag: task_reload_rules
+    type: reload_provider
+    args:
+      - "$set_site_cegn"
+      - "$set_site_cn"
+      - "$set_site_proxy"
+      - "$set_ip_cn"
+
+  - tag: pipe_refresh_rules
+    type: sequence
+    args:
+      - exec: "$task_rule_download"
+      - exec: "$task_reload_rules"
+
+  - tag: cron_refresh
+    type: cron
+    args:
+      timezone: "Asia/Shanghai"
+      jobs:
+        - name: "refresh_rules_job"
+          interval: 12h
+          executors:
+            - "$pipe_refresh_rules"
+
+  # --------------------------------------------------------------------------
+  # Provider
+  # --------------------------------------------------------------------------
+
+  # 无前缀规则按 domain:（后缀）匹配，因此 gz.cegn.cn 会连同子域一起命中。
+  - tag: set_site_cegn
+    type: domain_set
+    args:
+      files:
+        - "/etc/oxidns/rules/cegn_cn.txt"
+
+  - tag: set_site_cn
+    type: geosite
+    args:
+      file: "/etc/oxidns/rules/geosite.dat"
+      selectors:
+        - "cn"
+
+  - tag: set_site_proxy
+    type: geosite
+    args:
+      file: "/etc/oxidns/rules/geosite.dat"
+      selectors:
+        - "geolocation-!cn"
+        - "gfw"
+
+  - tag: set_ip_cn
+    type: geoip
+    args:
+      file: "/etc/oxidns/rules/geoip.dat"
+      selectors:
+        - "cn"
+
+  # --------------------------------------------------------------------------
+  # Matcher
+  # --------------------------------------------------------------------------
+
+  - tag: match_client_lan
+    type: client_ip
+    args:
+      - "127.0.0.1"
+      - "::1"
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fc00::/7"
+      - "fe80::/10"
+
+  - tag: match_qtype_ip
+    type: qtype
+    args:
+      - "A"
+      - "AAAA"
+
+  - tag: match_qname_cegn
+    type: qname
+    args:
+      - "$set_site_cegn"
+
+  - tag: match_qname_cn
+    type: qname
+    args:
+      - "$set_site_cn"
+
+  - tag: match_qname_proxy
+    type: qname
+    args:
+      - "$set_site_proxy"
+
+  - tag: match_resp_ip_cn
+    type: resp_ip
+    args:
+      - "$set_ip_cn"
+
+  # --------------------------------------------------------------------------
+  # 本地响应、缓存和地址优选
+  # --------------------------------------------------------------------------
+
+  # hosts.txt 无前缀条目按 full:（精确名）匹配，不覆盖子域；要覆盖子域请显式写
+  # "domain:ixmu.net 10.0.0.10"（按最长后缀命中）。规则优先级固定 full > domain > regexp > keyword。
+  # 本地命中的应答 TTL 固定 10 秒（不受下面 ttl 60-600 影响，因为 short_circuit 已收口）。
+  # 名字命中但请求家族没有对应地址时返回 NoError + 空 Answer + SOA（NODATA），不会回退到上游：
+  # 例如只写了 A 记录，客户端查 AAAA 会得到空答案而不是境外结果。
+  # 注意：hosts 是 executor 而不是 provider，reload_provider 不接受它（2026-12-05 实测
+  # oxidns check 报 "plugin 'rp_hosts' field 'args[0]' expects provider plugin, but
+  # 'local_hosts' is executor (type 'hosts')"）。改完 hosts.txt 需要全量 reload
+  # （POST /api/reload，或 oxidns service restart）才会生效。
+  - tag: local_hosts
+    type: hosts
+    args:
+      files:
+        - "/etc/oxidns/rules/hosts.txt"
+      short_circuit: true
+
+  - tag: ip_selector_rtt
+    type: ip_selector
+    args:
+      selection_mode: best_within_budget
+      # top_n=0：只按实测延迟重排，不裁剪记录
+      top_n: 0
+      # 其余项等于默认值：probe_methods tcp:443/tcp:80、probe_timeout 600ms、
+      # max_wait 1000ms、dnssec_policy reorder_only、探测评分缓存开启
+
+  - tag: prefer_ipv4_proxy
+    type: prefer_ipv4
+    args:
+      # A 记录存在性探针只走代理上游，避免兼容模式重复执行外层链路
+      # 注意：探针复用 upstream_proxy，每个 AAAA 抑制判断都会双发 DoH
+      # probe_executor 要写不带 $ 的普通 tag
+      probe_executor: upstream_proxy
+
+  - tag: cache_main
+    type: cache
+    args:
+      size: 65536
+      lazy_cache_ttl: 60
+      dump_file: "/etc/oxidns/cache/dns-cache.dump"
+      short_circuit: true
+      max_positive_ttl: 600
+      # 其余项等于默认值：负缓存开启、max_negative_ttl 300、
+      # negative_ttl_without_soa 60、dump_interval 600、ecs_in_key false
+      # dump_file / log.file 的父目录不存在时只告警并暂停持久化，不会自动建目录，
+      # 部署前需预建 /etc/oxidns/logs 与 /etc/oxidns/cache。
+
+  # --------------------------------------------------------------------------
+  # 上游
+  # --------------------------------------------------------------------------
+
+  - tag: upstream_cegn
+    type: forward
+    args:
+      concurrent: 2
+      response_selection: prefer_positive
+      upstreams:
+        - tag: "cegn_dns_1"
+          addr: "udp://59.215.244.10:53"
+          timeout: 2s
+
+        - tag: "cegn_dns_2"
+          addr: "udp://59.215.244.11:53"
+          timeout: 2s
+      # 无兜底：两个上游都超时/失败时，pipe_cegn 的 !has_resp 会直接 SERVFAIL
+
+  # 境内组：两条 DoH 互为运营商/厂商备份，取代原来的移动 211.139.5.29/30 UDP。
+  # 换 DoH 的原因：UDP 53 常被运营商劫持/降级，且明文查询在部分网络拿不到真实视图。
+  - tag: upstream_direct
+    type: forward
+    args:
+      # 双发竞速：concurrent 不能超过上游数量；concurrent: 1 会退化成"随机单发且不切换"，
+      # 所以保留 2，任一 DoH 存活即可用。每个查询会向两条 DoH 各发一份，境内 QPS 翻倍。
+      # prefer_positive：完整正响应先到先返回；没有正响应时（NXDOMAIN/NODATA/SERVFAIL）
+      # 会等两条上游都结束再按 正 > 不完整别名 > 负 > 其他 排名取结果，
+      # 负响应的最坏耗时因此接近 timeout 5s（实测不存在的域名约 1.5s）。
+      # 传输层错误不参与排名：只有一条上游被 reset 时另一条仍能给答案，两条全挂 forward 才报错。
+      # 2026-12-05 oxidns probe upstream 实测：alidns 串行 2/2（均值 71ms）、16 并发 32/32（106ms）；
+      # doh.pub 串行 2/2（均值 90ms）、16 并发 31/32，报一次 "H2 response error: connection reset"
+      # 被判 unstable。探针并发是 16，本配置只有 2，风险可接受；真要稳，可换掉 dial_addr 或
+      # 把 response_selection 改成 balanced（负响应只等 100ms 宽限窗）。
+      concurrent: 2
+      response_selection: prefer_positive
+      upstreams:
+        - tag: "alidns_doh"
+          # 阿里公共 DNS 自定义 DoH 接入点（境内视角）。已实测支持 RFC8484 GET ?dns=
+          # wireformat 与 h2 ALPN，oxidns 的 DoH 上游两者都需要。
+          addr: "https://27392-83x0sdjb1pr64hnc.alidns.com/dns-query"
+          # 该域名固定解析到 AliDNS anycast（223.5.5.5 / 223.6.6.6，TTL 1200），
+          # 钉死拨号 IP 后不再依赖本机解析，避免启动环路；
+          # Host/SNI/证书校验仍然使用 addr 里的域名。
+          # dial_addr 与 bootstrap 互斥，同时配置时 bootstrap 会被忽略，所以这里不写 bootstrap。
+          dial_addr: "223.5.5.5"
+          # 连接池：DoH 默认 idle_timeout 10s、min_conns 0（懒加载）、max_conns 64。
+          # 这里放宽空闲保活并把连接池下限抬到 1，避免冷连接重做 TLS 握手。
+          # min_conns 在本条上游上是生效的：配了 dial_addr 后 remote_ip 启动时即已知，
+          # 直接按 min/max_conns 建 H2 池；而带 bootstrap 的写法启动时只有占位池
+          # （bootstrap.rs: PoolSize::new(0,1) + DummyConnectionBuilder），
+          # 首次查询解析出 IP 后才替换成真正遵循 min_conns 的池，详见 upstream_proxy 注释。
+          timeout: 5s
+          idle_timeout: 300
+          min_conns: 1
+
+        - tag: "dohpub_doh"
+          # DNSPod 公共 DoH，与 AliDNS 分属不同机房/厂商，避免同源故障。
+          addr: "https://doh.pub/dns-query"
+          # doh.pub 的 A 记录在 1.12.12.12 / 120.53.53.53 之间轮转且 TTL 只有 15s 左右，
+          # 用 bootstrap 会在每次重解析后重建连接池（同 pdns.ixnic.net 的处理方式），
+          # 因此直接钉一个稳定 anycast IP。
+          dial_addr: "1.12.12.12"
+          timeout: 5s
+          idle_timeout: 300
+          min_conns: 1
+      # 若担心 anycast IP 未来变更，可把 dial_addr 换成 bootstrap: "223.5.5.5:53" /
+      # "1.12.12.12:53"，代价是 TTL 过期重解析后连接池会重建。
+      # 反过来也要记住 dial_addr 的软肋：服务方换 IP 后，钉死的地址会让整条上游静默失效
+      # （cloudflare_doh 的注释里就是 2026-12-05 实测到的真实案例）。
+      # 2026-12-05 实测：223.5.5.5 与 1.12.12.12 都提供 h2 ALPN，
+      # GET ?dns= 返回 200 + application/dns-message，满足 oxidns DoH 上游的要求。
+      # h3（DoH over HTTP/3）未实测，暂不启用 enable_http3；
+      # 需要时用 `oxidns probe upstream` 单独验证后再改 addr: "h3://..."。
+      # 两条都失败时 forward 返回 Err：未知域名分支由 fallback_direct_proxy 兜底到境外；
+      # geosite:cn 分支（pipe_direct）没有兜底，会直接 SERVFAIL。
+
+  - tag: upstream_proxy
+    type: forward
+    args:
+      # 双发竞速：concurrent 不超过上游数，两个上游时每个查询都会打两份 DoH
+      concurrent: 2
+      response_selection: prefer_positive
+      upstreams:
+        - tag: "vpc_doh"
+          addr: "https://sdns.ixnic.net/secure"
+          bootstrap: "223.5.5.5:53"
+          bootstrap_version: 4
+          # DoH 连接池默认 idle_timeout 10 秒、min_conns 0（懒加载不预热），
+          # 冷连接要重做 TLS 握手；5s 超时贴着握手+查询的尾部，
+          # 线上日志的 "DNS query timeout after 5s" 即此因。
+          # enable_pipeline 只作用于 TCP/DoT，配在 DoH 上是空操作，已移除。
+          # 启动日志 "Creating ReusePool ... transport=DoH min_size=0 max_size=1" 是
+          # bootstrap 路径的占位池（DummyConnectionBuilder），不代表 min_conns 失效：
+          # 解析出 IP 后由 bootstrap_factory 换成 PoolSize::new(min_conns, max_conns) 的真实池。
+          timeout: 8s
+          idle_timeout: 300
+          min_conns: 1
+
+        - tag: "cloudflare_doh"
+          addr: "https://pdns.ixnic.net/dns-query"
+          # 该域名 A 记录 TTL 只有 30~60 秒且经常换地址段，用 bootstrap 会在每次
+          # 重解析后重建连接池（线上日志："Upstream IP address changed, refreshing
+          # connection pool"），每重建一次就要重做一次 TLS 握手，延迟随之抖动。
+          # 但这里仍然只能用 bootstrap：2026-12-05 实测该域名的 A 记录已经变成
+          # 43.174.246.64 / 43.174.247.64（h2 ALPN 正常，DoH GET ?dns= 返回 200
+          # application/dns-message），原先注释里的 162.159.36.5 / .36.20 已经不再
+          # 承载该服务（直接 TLS 握手会收到 fatal alert: HandshakeFailure），
+          # 说明"钉死 dial_addr"在这条上游上会随服务方换 IP 而整条失效，
+          # 所以不写 dial_addr；连接池重建的开销由 timeout 8s 兜住。
+          # 想改成 dial_addr 之前，先用 `oxidns probe upstream` 或 curl 验证目标 IP。
+          bootstrap: "223.5.5.5:53"
+          bootstrap_version: 4
+          timeout: 8s
+          idle_timeout: 300
+          min_conns: 1
+
+  # --------------------------------------------------------------------------
+  # 业务管线
+  # --------------------------------------------------------------------------
+
+  # 境内专用解析，保留 A 和 AAAA。
+  # 主流程里对 cegn 域名跳过了 ip_selector，维持"不测速、按上游原始顺序返回"的原策略。
+  - tag: pipe_cegn
+    type: sequence
+    args:
+      - exec: "$upstream_cegn"
+      - exec: "ttl 60-600"
+      - matches: "!has_resp"
+        exec: "reject 2"
+      - exec: "accept"
+
+  # 直连解析，保留 A 和 AAAA。
+  # ip_selector 已上移到主流程 cache 之前，这里只负责上游、TTL 收口。
+  - tag: pipe_direct
+    type: sequence
+    args:
+      - exec: "$upstream_direct"
+      - exec: "ttl 60-600"
+      - matches: "!has_resp"
+        exec: "reject 2"
+      - exec: "accept"
+
+  # 境外代理解析：prefer_ipv4 经专用探针抑制 AAAA，再按实测延迟重排 A 记录（在主流程回程做）。
+  - tag: pipe_proxy
+    type: sequence
+    args:
+      - exec: "$upstream_proxy"
+      - exec: "$prefer_ipv4_proxy"
+      - exec: "ttl 60-600"
+      - matches: "!has_resp"
+        exec: "reject 2"
+      - exec: "accept"
+
+  # 未命中明确规则时的探测分支（fallback 的 primary）：
+  # 只问境内 DoH，答案里含中国 IP 才算可用结果。
+  # 没有中国 IP 就 drop_resp，让本分支以"无响应"结束 —— fallback 以
+  # "分支是否产生 response"判定成败，因此这种情况会立刻把请求交给 secondary。
+  - tag: pipe_direct_cn_probe
+    type: sequence
+    args:
+      - exec: "$upstream_direct"
+      - matches: "!$match_resp_ip_cn"
+        exec: "drop_resp"
+      - exec: "ttl 60-600"
+      - exec: "accept"
+
+  # 境内探测 + 境外兜底。原来的裸 sequence 在境内组全挂（forward 返回 Err）时，
+  # 错误会中断整条链路直接吐 SERVFAIL，不会回退到境外；换成 fallback 后：
+  #   境内报错/无响应  -> 立即释放 secondary；
+  #   境内超过 threshold -> 放行 secondary，避免死等 upstream timeout。
+  # threshold 要明显大于境内 DoH 的正常 P99（含冷握手约 200ms），
+  # 又必须明显小于 upstream timeout 5s，否则等于没有兜底。
+  - tag: fallback_direct_proxy
+    type: fallback
+    args:
+      primary: "pipe_direct_cn_probe"
+      secondary: "pipe_proxy"
+      threshold: 800
+
+  # 未命中明确规则时：
+  # 境内答案包含中国 IP 则直接返回；
+  # 否则（非中国 IP、无响应、超时、境内全挂）改用 proxy 的结果。
+  - tag: pipe_fallback_probe
+    type: sequence
+    args:
+      - exec: "$fallback_direct_proxy"
+      - matches: "!has_resp"
+        exec: "reject 2"
+      - exec: "accept"
+
+  # --------------------------------------------------------------------------
+  # 主流程
+  # --------------------------------------------------------------------------
+
+  - tag: seq_main
+    type: sequence
+    args:
+      - matches: "!$match_client_lan"
+        exec: "reject 5"
+
+      # 本地记录：命中后由 short_circuit 直接收口。
+      - exec: "$local_hosts"
+
+      # 官方推荐 ip_selector 放在 cache 之前：cache 写入的是原始上游响应，
+      # 排序在返回路径上完成（两者都是 around-next 插件），
+      # 因此缓存命中也会按最新探测评分重排，不会因为入缓存那一刻的排序而长期偏斜。
+      # 守卫条件：
+      #   $match_qtype_ip     —— 只对 A/AAAA 生效，ip_selector 本来也只处理地址记录；
+      #   !$match_qname_cegn  —— cegn 分支维持原策略，不做测速优选；
+      #   !has_resp           —— hosts 已经给出本地应答时不再注册优选钩子。
+      - matches:
+          - "$match_qtype_ip"
+          - "!$match_qname_cegn"
+          - "!has_resp"
+        exec: "$ip_selector_rtt"
+
+      # 缓存优先：
+      # 命中缓存后由 short_circuit 直接返回，不重复查询上游、不重复执行 prefer_ipv4。
+      - exec: "$cache_main"
+
+      - matches: "$match_qname_cegn"
+        exec: "goto pipe_cegn"
+
+      - matches: "$match_qname_cn"
+        exec: "goto pipe_direct"
+
+      - matches: "$match_qname_proxy"
+        exec: "goto pipe_proxy"
+
+      - matches: "$match_qtype_ip"
+        exec: "goto pipe_fallback_probe"
+
+      - exec: "goto pipe_direct"
+
+  # --------------------------------------------------------------------------
+  # DNS 服务
+  # --------------------------------------------------------------------------
+
+  - tag: udp_server_53
+    type: udp_server
+    args:
+      entry: "seq_main"
+      listen: ":53"
+
+  - tag: tcp_server_53
+    type: tcp_server
+    args:
+      entry: "seq_main"
+      listen: ":53"
