@@ -1,0 +1,15 @@
+# 规则数据：由 download 插件在部署机上下载（28MB 级），不入库
+rules/geosite.dat
+rules/geoip.dat
+rules/*.tmp
+
+# 运行时产物
+logs/
+cache/
+webui/
+*.dump
+*.log
+
+# 编辑器/系统
+.DS_Store
+*.swp

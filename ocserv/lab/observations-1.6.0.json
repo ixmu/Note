@@ -1,0 +1,19 @@
+{
+  "measured_at": "2026-11-29",
+  "ocserv": "1.6.0",
+  "image": "docker.io/ocserv/ocserv:1.6.0",
+  "openconnect": "9.12-3+deb13u2",
+  "gnutls": "3.8.9",
+  "route_count": 171,
+  "no_route_count": 200,
+  "duplicate_route_count_when_same_dir": 342,
+  "missing_dir_result": "defaultroute",
+  "dtls_cipher": "(DTLS1.2)-(PSK)-(AES-256-GCM)",
+  "dtls_negotiation": "PSK-NEGOTIATE",
+  "worker_seccomp": 2,
+  "rekey_time_config": 86400,
+  "rekey_header_formula": "FUZZ(rekey_time, 30, rnd) + 10",
+  "rekey_header_observed_range": [86381, 86439],
+  "tls_base_protocols": ["VERS-TLS1.2", "VERS-TLS1.3", "VERS-DTLS1.2"],
+  "tls_effective_dtls_protocols": ["VERS-DTLS1.2", "VERS-DTLS1.0"]
+}
